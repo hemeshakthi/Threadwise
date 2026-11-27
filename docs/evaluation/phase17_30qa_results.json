@@ -1,5 +1,5 @@
 {
-  "evaluated_at_utc": "2026-11-27T17:44:43.069320+00:00",
+  "evaluated_at_utc": "2026-11-27T17:49:24.637191+00:00",
   "total": 30,
   "passed": 30,
   "failed": 0,
@@ -14,11 +14,11 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (02/11/26, 8:49 PM, Aarav): \"haan. Razorpay test mode final. QR wala scrap.\"  Earlier / Alternate ",
       "evidence_ids": [
-        "4c6ac4c0-d70d-4412-92af-2c5870cd40d9",
-        "14ce9d2c-ed5a-42d9-aacc-187d2df5f5d8",
-        "89447f0a-4b9e-4483-815e-6d79a4fbffd8",
-        "7e340bf6-03fd-4ad2-bf6e-46adc75c28fd",
-        "7efed193-a4b2-4542-8b03-4338c58ba933"
+        "86d0dc3c-89df-4684-8c28-a005d884e1f1",
+        "9d15cb2f-d6d5-4948-b993-5a0e92a155ef",
+        "614f660f-f7d1-4732-950a-9b3f5b2020c3",
+        "7d079770-4c79-46e3-a176-4be8868d364e",
+        "496fa001-a7ce-47ac-b269-e457ff93cb56"
       ],
       "citation_count": 5,
       "passed": true,
@@ -33,11 +33,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (09/11/26, 5:31 PM, Aarav): \"ohh. ok so 26 Nov final\"  Earlier / Alternate context (03/10/26, 9:14 PM, Aarav): \"group bana diya. final year project ke liye",
       "evidence_ids": [
-        "351663c0-473e-49ad-9b2b-a1024be78ba6",
-        "e61c83c3-44a2-44ec-8eff-f408af247ff4",
-        "7e340bf6-03fd-4ad2-bf6e-46adc75c28fd",
-        "639cae05-4ff2-47c5-8a68-5617aebf8767",
-        "4c6ac4c0-d70d-4412-92af-2c5870cd40d9"
+        "805e0b28-a5d7-427a-b327-1eaed1f3366d",
+        "ebc30eef-2d21-4301-9260-f42999850948",
+        "7d079770-4c79-46e3-a176-4be8868d364e",
+        "653c27db-3c86-47a3-8d46-15b6ca5e1daf",
+        "86d0dc3c-89df-4684-8c28-a005d884e1f1"
       ],
       "citation_count": 5,
       "passed": true,
@@ -52,11 +52,11 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (09/11/26, 5:34 PM, Aarav): \"Render pe deploy kar raha hoon, 15 Nov tak ready\"  Earlier / Alternat",
       "evidence_ids": [
-        "52406644-3e19-4e96-af48-ba6a3f6793ab",
-        "a8fcc6f1-7f0e-490a-8e9e-8e982402260d",
-        "b3d6e26b-be6e-47a5-89a6-39b4223e25a4",
-        "89b51016-4487-46f7-8540-2466565a4156",
-        "597dcbba-a2b2-48f9-bab6-89f55fe1b18c"
+        "b3aba1be-77e4-43df-9794-d64662418216",
+        "3f80a89d-dcc4-45fa-9159-86ff98fbf608",
+        "fdb049f7-49c4-4c56-bb9f-eb63d7b20135",
+        "aa29fe8f-f387-4ce2-9ac6-a0078b1531fc",
+        "bfcd203e-86d1-4350-ab91-e736c3de830f"
       ],
       "citation_count": 5,
       "passed": true,
@@ -71,11 +71,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (10/11/26, 9:12 PM, Kabir): \"auth done, merged. chat 70%\"  Earlier / Alternate context (05/10/26, 8:02 PM, Aarav): \"Task split karte hain: Rohan - auth (lo",
       "evidence_ids": [
-        "e66801ce-db5d-433e-9992-efdb549b03bc",
-        "89447f0a-4b9e-4483-815e-6d79a4fbffd8",
-        "a3cc808a-6512-4beb-b257-f78f3e9db324",
-        "cc9dfa61-7ad4-4bee-85ae-ac82879e227c",
-        "8e280496-6c6e-4032-9fe6-8cbd16eae41e"
+        "4a949009-33f1-4583-aac2-1a03878fdf69",
+        "614f660f-f7d1-4732-950a-9b3f5b2020c3",
+        "92befc88-0534-4fd0-b5fb-019f51bf3a75",
+        "d035b7c5-f4f2-41f7-bfd8-bf5c2ac9b3c0",
+        "05bdbf47-751f-4dad-b004-15be5cd3fd89"
       ],
       "citation_count": 5,
       "passed": true,
@@ -90,11 +90,11 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (10/11/26, 9:16 PM, Priya): \"seller dashboard pe hoon. search mere liye mushkil hoga\"  Earlier / A",
       "evidence_ids": [
-        "1dd20365-4084-4ea1-8c26-93af5aeaeef5",
-        "4ef51c8c-5408-4cef-82b6-96e3afb3924a",
-        "75c286ea-2eb6-42a4-ae13-543031bcef1e",
-        "30f24592-dde0-4e1a-81de-9927295f594a",
-        "3c655813-aeab-41aa-b2b6-ce2bb829204d"
+        "20ff0c92-3e9c-404e-a2fd-dc518337bac7",
+        "2bb21ba4-2101-471d-98f4-be04ce805825",
+        "8cd06d79-d842-470f-922c-a9aa7edd9bbb",
+        "aa5abcc6-4b80-4380-9fac-bb46683714db",
+        "a4f3d35d-afb8-4a02-86d1-04362ecc4aa0"
       ],
       "citation_count": 5,
       "passed": true,
@@ -109,11 +109,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (10/11/26, 9:18 PM, Rohan): \"main schema + tests mein hoon. search Saturday ko discuss karte hain\"  Earlier / Alternate context (24/10/26, 11:25 PM, Kabir)",
       "evidence_ids": [
-        "e7105e24-9787-40d2-8ccc-89a9fe90f8c2",
-        "a02a60a0-eb5a-4020-a7ce-8c4102aa48cf",
-        "78daa88d-d165-49d6-9b62-2cdcf23c2bd3",
-        "efadcf32-3b9e-4da0-b278-8251cdb5ef40",
-        "3ee59db4-1539-41d2-8a45-9f8735e69636"
+        "955858a7-d160-4207-912c-6e05bf5d3cf0",
+        "09b556b2-c6a7-4b00-b401-f8ccc98baaf5",
+        "0f981690-9f5e-4f35-9c27-c8f5fc22b099",
+        "ba59d5d8-7811-4585-a67e-6d127a5933e7",
+        "bf9b4d65-533d-479e-8b9e-f9dea94d068b"
       ],
       "citation_count": 5,
       "passed": true,
@@ -128,11 +128,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (09/11/26, 5:32 PM, Meera): \"toh report 23 Nov\"  Earlier / Alternate context (05/10/26, 8:02 PM, Aarav): \"Task split karte hain: Rohan - auth (login/signup",
       "evidence_ids": [
-        "720bd9f4-f302-4b93-8630-dbd3326a1627",
-        "4fdf6a9b-e893-4b43-9aae-0f596bd3898e",
-        "639cae05-4ff2-47c5-8a68-5617aebf8767",
-        "c2335cb5-c5aa-4c20-a614-e916accb9903",
-        "7b3a2ed5-1ef4-48f3-88f4-5d9d1631dd3e"
+        "3ff4bb08-b33f-4b53-b3e3-b684a865a8f4",
+        "075960e9-f289-4dd8-8796-d689f5f1777d",
+        "653c27db-3c86-47a3-8d46-15b6ca5e1daf",
+        "85d3394e-61dd-4cc7-8e01-6c6e8e6f3816",
+        "253d6ace-10ec-4dad-aef5-eacbdb521629"
       ],
       "citation_count": 5,
       "passed": true,
@@ -186,11 +186,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest update (10/11/26, 9:13 PM, Kabir): \"payments webhook bacha hai\"  Isse pehle / Doosra source (05/10/26, 8:10 PM, Meera): \"payments Razorpay se karungi\"",
       "evidence_ids": [
-        "14ce9d2c-ed5a-42d9-aacc-187d2df5f5d8",
-        "a02a60a0-eb5a-4020-a7ce-8c4102aa48cf",
-        "4c6ac4c0-d70d-4412-92af-2c5870cd40d9",
-        "7efed193-a4b2-4542-8b03-4338c58ba933",
-        "d7023c5e-b6ad-4307-96ca-83c344429379"
+        "9d15cb2f-d6d5-4948-b993-5a0e92a155ef",
+        "09b556b2-c6a7-4b00-b401-f8ccc98baaf5",
+        "86d0dc3c-89df-4684-8c28-a005d884e1f1",
+        "496fa001-a7ce-47ac-b269-e457ff93cb56",
+        "d98913c0-3247-4482-b5e2-6fcb6c83f37a"
       ],
       "citation_count": 5,
       "passed": true,
@@ -205,11 +205,11 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (10/11/26, 9:18 PM, Rohan): \"main schema + tests mein hoon. search Saturday ko discuss karte hain\"",
       "evidence_ids": [
-        "e7105e24-9787-40d2-8ccc-89a9fe90f8c2",
-        "fcec2a69-a2ef-46e1-8859-048ff50d01c5",
-        "a3cc808a-6512-4beb-b257-f78f3e9db324",
-        "e7a77011-2168-4af3-aa25-314224de51c6",
-        "ecba0360-10e5-4e80-8784-f4adb7a4e6d9"
+        "955858a7-d160-4207-912c-6e05bf5d3cf0",
+        "8bdd1368-c81d-4b47-afc8-2bf31cc9c01e",
+        "92befc88-0534-4fd0-b5fb-019f51bf3a75",
+        "62b11b6f-efbe-4216-96e9-5ef910a62699",
+        "66177362-b0b3-49e8-ac51-b215c1c8bb54"
       ],
       "citation_count": 5,
       "passed": true,
@@ -224,11 +224,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (03/10/26, 9:23 PM, Aarav): \"ok ok fine. Django backend, React frontend. final\"  Earlier / Alternate context (03/10/26, 9:14 PM, team_chat.txt): \"Aarav cre",
       "evidence_ids": [
-        "ecba0360-10e5-4e80-8784-f4adb7a4e6d9",
-        "9e4f4714-cfbb-40db-bc3f-3d51594b8134",
-        "b8a0fe69-498a-4302-9ab5-05ca6d93829b",
-        "89b51016-4487-46f7-8540-2466565a4156",
-        "a30577f9-79c5-4e64-ac9b-f6c426b9d5a8"
+        "66177362-b0b3-49e8-ac51-b215c1c8bb54",
+        "183f8b64-8045-4648-b6a5-d583e46e54e2",
+        "3877b7bc-2909-4b8c-b59a-d7ca7d730b40",
+        "aa29fe8f-f387-4ce2-9ac6-a0078b1531fc",
+        "cfb17da9-a0e3-4b90-8b7f-5d10a59ad7ce"
       ],
       "citation_count": 5,
       "passed": true,
@@ -243,11 +243,11 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (10/11/26, 9:18 PM, Rohan): \"main schema + tests mein hoon. search Saturday ko discuss karte hain\"",
       "evidence_ids": [
-        "e7105e24-9787-40d2-8ccc-89a9fe90f8c2",
-        "a02a60a0-eb5a-4020-a7ce-8c4102aa48cf",
-        "78daa88d-d165-49d6-9b62-2cdcf23c2bd3",
-        "efadcf32-3b9e-4da0-b278-8251cdb5ef40",
-        "3ee59db4-1539-41d2-8a45-9f8735e69636"
+        "955858a7-d160-4207-912c-6e05bf5d3cf0",
+        "09b556b2-c6a7-4b00-b401-f8ccc98baaf5",
+        "0f981690-9f5e-4f35-9c27-c8f5fc22b099",
+        "ba59d5d8-7811-4585-a67e-6d127a5933e7",
+        "bf9b4d65-533d-479e-8b9e-f9dea94d068b"
       ],
       "citation_count": 5,
       "passed": true,
@@ -262,14 +262,14 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Detected 9 active project risk(s): - [HIGH] Unassigned task: search: No explicit owner was found in the reviewed project sources for 'search' (status: unassigned). Reviewed 98 acti",
       "evidence_ids": [
-        "75c286ea-2eb6-42a4-ae13-543031bcef1e",
-        "89b51016-4487-46f7-8540-2466565a4156",
-        "6a18b6fb-623a-4203-82c3-8bf270a2244f",
-        "52406644-3e19-4e96-af48-ba6a3f6793ab",
-        "4fdf6a9b-e893-4b43-9aae-0f596bd3898e",
-        "3ee59db4-1539-41d2-8a45-9f8735e69636",
-        "78daa88d-d165-49d6-9b62-2cdcf23c2bd3",
-        "a02a60a0-eb5a-4020-a7ce-8c4102aa48cf"
+        "8cd06d79-d842-470f-922c-a9aa7edd9bbb",
+        "aa29fe8f-f387-4ce2-9ac6-a0078b1531fc",
+        "dce7d92b-9572-42cb-b71e-708b7112e0a5",
+        "b3aba1be-77e4-43df-9794-d64662418216",
+        "075960e9-f289-4dd8-8796-d689f5f1777d",
+        "09b556b2-c6a7-4b00-b401-f8ccc98baaf5",
+        "0f981690-9f5e-4f35-9c27-c8f5fc22b099",
+        "ba59d5d8-7811-4585-a67e-6d127a5933e7"
       ],
       "citation_count": 8,
       "passed": true,
@@ -284,14 +284,14 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Detected 17 knowledge gap(s): - [unanswered_question_or_request] Unanswered question or request: \"wait really? test mode is enough for demo\" \u2014 Reviewed 98 active message(s) and 0 d",
       "evidence_ids": [
-        "b26744a5-34f5-4ac0-8dcd-59f014758375",
-        "c20c2fa4-ea3a-4dc0-9cbb-7e60c45066a1",
-        "f2e2f5d3-40d0-40f0-b91b-1f24688d2f10",
-        "a59c7b9e-7cc6-43ff-9d78-657cc5b649b7",
-        "14ce9d2c-ed5a-42d9-aacc-187d2df5f5d8",
-        "7b3a2ed5-1ef4-48f3-88f4-5d9d1631dd3e",
-        "89447f0a-4b9e-4483-815e-6d79a4fbffd8",
-        "89b51016-4487-46f7-8540-2466565a4156"
+        "a4def7b0-e098-45c6-baae-7d5890cf318f",
+        "e4f86080-6965-4d4e-8717-382917bfe98c",
+        "c9833426-1d06-43be-b87c-7017ec499c8c",
+        "efd87d9f-b221-42c8-9b74-4a393a9cdf5d",
+        "253d6ace-10ec-4dad-aef5-eacbdb521629",
+        "614f660f-f7d1-4732-950a-9b3f5b2020c3",
+        "9d15cb2f-d6d5-4948-b993-5a0e92a155ef",
+        "aa29fe8f-f387-4ce2-9ac6-a0078b1531fc"
       ],
       "citation_count": 8,
       "passed": true,
@@ -319,11 +319,11 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (05/10/26, 8:02 PM, Aarav): \"Task split karte hain: Rohan - auth (login/signup) Priya - listings UI Meera - payments + report/PPT Kabir - search + chat bet",
       "evidence_ids": [
-        "89b51016-4487-46f7-8540-2466565a4156",
-        "ecba0360-10e5-4e80-8784-f4adb7a4e6d9",
-        "e12cf133-f639-4ce0-a29a-5ea483c04e29",
-        "fd295923-6aaf-4a72-b727-4f2852a380d1",
-        "56214859-75e6-41de-8694-f83180902ddd"
+        "aa29fe8f-f387-4ce2-9ac6-a0078b1531fc",
+        "66177362-b0b3-49e8-ac51-b215c1c8bb54",
+        "910e6600-7489-4021-8c46-6ee7e7d9db18",
+        "20b2f4a7-5d7a-4cf1-90c9-79d1360acef8",
+        "cf57e6d0-d283-4de8-ba72-9e601e8c33f2"
       ],
       "citation_count": 5,
       "passed": true,
@@ -338,8 +338,8 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (02/06/2026, 11:00 am, Neha): \"Final decision: SQLite WAL job table chosen, drop Celery and Redis.",
       "evidence_ids": [
-        "41776029-3d4c-49d7-a9f4-6fd7ec0a9dd3",
-        "701b1d02-f874-49e5-a833-76dcb1005de0"
+        "1e726c27-2e73-45dd-9b36-cbf010293db6",
+        "3dfab042-19a8-4d50-928f-e5064994fcae"
       ],
       "citation_count": 2,
       "passed": true,
@@ -354,7 +354,7 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Latest recorded evidence (02/06/2026, 11:30 am, Neha): \"Task split: Neha - ledger reconciliation service + Dev - invoice export.\"",
       "evidence_ids": [
-        "149583ad-9006-4e84-981f-32e5ef114a1e"
+        "c57f8037-d0a5-4bd9-8465-d6a7d8bf7e91"
       ],
       "citation_count": 1,
       "passed": true,
@@ -369,7 +369,7 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Recorded blockers / dependencies: - bank SFTP credentials from DevOps (blocks, Explicit dependency) -> Dev - invoice export [\"Invoice export is blocked by bank SFTP credentials fro",
       "evidence_ids": [
-        "6aab8435-70fc-4cc3-bb97-e8af43581a9e"
+        "76ff33af-c7c6-49f9-863d-c68a29d2f268"
       ],
       "citation_count": 1,
       "passed": true,
@@ -384,8 +384,8 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (04/06/2026, 04:00 pm, Neha): \"Staging deployment 18 Jun tak target kar rahe hain, awaiting SFTP k",
       "evidence_ids": [
-        "b622ee00-7961-41a3-be85-9342784f0493",
-        "b5de4cdc-d380-44c7-be9b-a48536ce0bc3"
+        "99311bd8-a8e2-49f3-91ba-46ad5943eb00",
+        "847c5c61-82aa-46fa-8729-291ff5fd109d"
       ],
       "citation_count": 2,
       "passed": true,
@@ -400,7 +400,7 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (Page 1, runbook.pdf (v1)): \"Backup rotation policy: Daily snapshot kept 14 days on encrypted volu",
       "evidence_ids": [
-        "5304fce0-94ab-46ab-ae19-3c8063eac3cd"
+        "b78ea3a8-f6a4-4ea7-8c26-bcfd07242b58"
       ],
       "citation_count": 1,
       "passed": true,
@@ -428,9 +428,9 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "The sources provide partial or conflicting information:  Latest recorded evidence (02/06/2026, 11:00 am, Neha): \"Final decision: SQLite WAL job table chosen, drop Celery and Redis.",
       "evidence_ids": [
-        "41776029-3d4c-49d7-a9f4-6fd7ec0a9dd3",
-        "701b1d02-f874-49e5-a833-76dcb1005de0",
-        "2a3cf63c-ce29-4f72-ae08-39de3b5ad86d"
+        "1e726c27-2e73-45dd-9b36-cbf010293db6",
+        "3dfab042-19a8-4d50-928f-e5064994fcae",
+        "c5e5c7c5-6409-4c93-820d-acacc49f3f61"
       ],
       "citation_count": 3,
       "passed": true,
@@ -445,7 +445,7 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Recorded 1 dependency edge(s): - bank SFTP credentials from DevOps (blocks) -> Dev - invoice export",
       "evidence_ids": [
-        "6aab8435-70fc-4cc3-bb97-e8af43581a9e"
+        "76ff33af-c7c6-49f9-863d-c68a29d2f268"
       ],
       "citation_count": 1,
       "passed": true,
@@ -460,7 +460,7 @@
       "actual_status": "PARTIAL",
       "actual_excerpt": "Chat/documents mein poori confirmation nahi hai (partial information or conflict available):  Latest update (04/06/2026, 04:00 pm, Neha): \"Staging deployment 18 Jun tak target kar ",
       "evidence_ids": [
-        "b622ee00-7961-41a3-be85-9342784f0493"
+        "99311bd8-a8e2-49f3-91ba-46ad5943eb00"
       ],
       "citation_count": 1,
       "passed": true,
@@ -501,13 +501,13 @@
       "actual_status": "SUPPORTED",
       "actual_excerpt": "Report generated & saved (Project Handover Briefing, v1):  # Project Handover Briefing  > Generator: `report-engine-1.0` | Sources in scope: 3 | Messages: 7 | Doc blocks: 3  ## Con",
       "evidence_ids": [
-        "6aab8435-70fc-4cc3-bb97-e8af43581a9e",
-        "149583ad-9006-4e84-981f-32e5ef114a1e",
-        "41776029-3d4c-49d7-a9f4-6fd7ec0a9dd3",
-        "b622ee00-7961-41a3-be85-9342784f0493",
-        "701b1d02-f874-49e5-a833-76dcb1005de0",
-        "2a3cf63c-ce29-4f72-ae08-39de3b5ad86d",
-        "b5de4cdc-d380-44c7-be9b-a48536ce0bc3"
+        "76ff33af-c7c6-49f9-863d-c68a29d2f268",
+        "c57f8037-d0a5-4bd9-8465-d6a7d8bf7e91",
+        "1e726c27-2e73-45dd-9b36-cbf010293db6",
+        "99311bd8-a8e2-49f3-91ba-46ad5943eb00",
+        "3dfab042-19a8-4d50-928f-e5064994fcae",
+        "c5e5c7c5-6409-4c93-820d-acacc49f3f61",
+        "847c5c61-82aa-46fa-8729-291ff5fd109d"
       ],
       "citation_count": 7,
       "passed": true,

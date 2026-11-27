@@ -1,6 +1,6 @@
 # Phase 17 — 30-Question Manual Golden & Adversarial Evaluation
 
-- **Evaluated At (UTC):** `2026-11-27T17:44:43.069320+00:00`
+- **Evaluated At (UTC):** `2026-11-27T17:49:24.637191+00:00`
 - **Total Questions:** 30 (18 on `data/team_chat.txt` + 12 on independent `AtlasPay` workspace)
 - **Deterministic Ground-Truth Score:** **30 / 30** (`100.0%`)
 - *Note: Expected answers were manually authored beforehand; evaluation asserts status discipline (`SUPPORTED`/`PARTIAL`/`NOT_FOUND`), factual coverage, and abstention without LLM self-grading.*
