@@ -72,4 +72,4 @@ Evaluated deterministically across **30 manual Q&A** (18 on `data/team_chat.txt`
 
 ## 7. Demo Video
 
-- Link to 3-minute screen recording: **Not yet recorded** (to be added after manual walkthrough recording; never fabricated).
+- Demonstration video: [https://www.loom.com/share/8604bbf2d2fb46e2bb217405cc0238d6](https://www.loom.com/share/8604bbf2d2fb46e2bb217405cc0238d6)
