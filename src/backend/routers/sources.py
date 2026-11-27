@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, status, Query
 from src.backend.models.source import SourceResponse, SourceVersionResponse, IngestionReport
 from src.backend.services.ingestion_service import IngestionService
 from src.backend.services.workspace_service import WorkspaceService
+from src.backend.services.extraction_service import ExtractionService
 from src.backend.database import get_db
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}/sources", tags=["Sources"])
@@ -17,12 +18,15 @@ async def upload_source(workspace_id: str, file: UploadFile = File(...)):
     _require_workspace(workspace_id)
     content = await file.read()
     try:
-        return IngestionService.ingest_file(
+        report = IngestionService.ingest_file(
             workspace_id=workspace_id,
             filename=file.filename or "uploaded_file",
             file_bytes=content,
             mime_type=file.content_type or "application/octet-stream"
         )
+        if not report.is_duplicate and report.file_type == "whatsapp":
+            ExtractionService.run_incremental(workspace_id, source_id=report.source_id)
+        return report
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:

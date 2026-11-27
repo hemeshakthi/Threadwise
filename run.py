@@ -26,6 +26,39 @@ from src.backend.models.assistant import AskRequest
 from src.backend.services.workspace_service import WorkspaceService
 from src.backend.services.ingestion_service import IngestionService
 from src.backend.services.assistant_service import AssistantOrchestrator
+from src.backend.services.extraction_service import ExtractionService
+from src.backend.repositories.canonical_repo import CanonicalRepository
+
+def _print_state_of_project(workspace_id: str):
+    tasks = CanonicalRepository.list_tasks(workspace_id)
+    decisions = CanonicalRepository.list_decisions(workspace_id)
+    unresolved = ExtractionService.get_unresolved_items(workspace_id)
+
+    print("\n--- STATE OF THE PROJECT ---")
+    active_decs = [d for d in decisions if d.current_status == "confirmed"]
+    superseded_decs = [d for d in decisions if d.current_status == "superseded"]
+
+    print(f"\n[Current Confirmed Decisions ({len(active_decs)})]")
+    for d in active_decs:
+        print(f"  * [{d.topic}] {d.current_decision_text} (as of {d.occurred_at[:10]})")
+
+    if superseded_decs:
+        print(f"\n[Superseded / Reversed Decisions ({len(superseded_decs)})]")
+        for d in superseded_decs:
+            print(f"  ~ [{d.topic}] {d.current_decision_text} -> SUPERSEDED")
+
+    print(f"\n[Tasks & Ownership ({len(tasks)})]")
+    for t in tasks:
+        owner = t.current_owner_name or "UNASSIGNED"
+        due = f" | due: {t.commitment_date}" if t.commitment_date else ""
+        print(f"  - {t.title:<24} | Owner: {owner:<10} | Status: {t.current_status}{due}")
+
+    unassigned = unresolved["unassigned_tasks"]
+    unconfirmed = unresolved["unconfirmed_completions"]
+    print(f"\n[Open / Unassigned / Unconfirmed]")
+    print(f"  Unassigned tasks ({len(unassigned)}): {', '.join(t.title for t in unassigned) or 'None'}")
+    print(f"  Unconfirmed completions ({len(unconfirmed)}): {', '.join(t.title for t in unconfirmed) or 'None'}")
+    print("----------------------------")
 
 def _print_answer(ans):
     print(f"\n[{ans.result_status.value}] (Language: {ans.language}, Confidence: {ans.confidence})")
@@ -79,39 +112,39 @@ def run_chat_cli(chat_path: Path, question: str | None = None, no_interactive: b
     else:
         print(f"[+] Ingestion Status: Clean (0 warnings)")
 
-    # Initialize isolated ephemeral workspace for CLI Q&A if needed
-    need_qa = bool(question) or (sys.stdin.isatty() and not no_interactive)
-    if need_qa:
-        tmp_dir = Path(tempfile.mkdtemp(prefix="pm_cli_"))
-        try:
-            settings.DATA_DIR = tmp_dir
-            settings.DATABASE_PATH = tmp_dir / "cli.db"
-            settings.init_storage()
-            init_db()
+    # Initialize isolated ephemeral workspace for State Extraction and Q&A
+    tmp_dir = Path(tempfile.mkdtemp(prefix="pm_cli_"))
+    try:
+        settings.DATA_DIR = tmp_dir
+        settings.DATABASE_PATH = tmp_dir / "cli.db"
+        settings.init_storage()
+        init_db()
 
-            ws = WorkspaceService.create_workspace(WorkspaceCreate(name=f"CLI: {chat_path.name}"))
-            IngestionService.ingest_file(ws.id, chat_path.name, chat_path.read_bytes(), "text/plain")
-            session = AssistantOrchestrator.create_session(ws.id, title="CLI Session")
+        ws = WorkspaceService.create_workspace(WorkspaceCreate(name=f"CLI: {chat_path.name}"))
+        rep = IngestionService.ingest_file(ws.id, chat_path.name, chat_path.read_bytes(), "text/plain")
+        ExtractionService.run_incremental(ws.id, source_id=rep.source_id)
 
-            if question:
-                ans = AssistantOrchestrator.ask(ws.id, AskRequest(question=question, session_id=session.id))
+        if not question:
+            _print_state_of_project(ws.id)
+
+        session = AssistantOrchestrator.create_session(ws.id, title="CLI Session")
+
+        if question:
+            ans = AssistantOrchestrator.ask(ws.id, AskRequest(question=question, session_id=session.id))
+            _print_answer(ans)
+        elif sys.stdin.isatty() and not no_interactive:
+            print("\nInteractive Q&A ready. Ask in English or Hinglish (type 'exit' to quit).")
+            while True:
+                try:
+                    user_q = input("\nAsk > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    break
+                if not user_q or user_q.lower() in {"exit", "quit", "q"}:
+                    break
+                ans = AssistantOrchestrator.ask(ws.id, AskRequest(question=user_q, session_id=session.id))
                 _print_answer(ans)
-            else:
-                print("\nInteractive Q&A ready. Ask in English or Hinglish (type 'exit' to quit).")
-                while True:
-                    try:
-                        user_q = input("\nAsk > ").strip()
-                    except (EOFError, KeyboardInterrupt):
-                        break
-                    if not user_q or user_q.lower() in {"exit", "quit", "q"}:
-                        break
-                    ans = AssistantOrchestrator.ask(ws.id, AskRequest(question=user_q, session_id=session.id))
-                    _print_answer(ans)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-    else:
-        print(f"\n[Note] Source successfully verified and ingested.")
-        print(f"========================================================\n")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 def run_server(host: str, port: int):
     """Launches the FastAPI backend server."""

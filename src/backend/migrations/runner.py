@@ -654,6 +654,29 @@ def migrate_004_assistant_extensions(cursor: sqlite3.Cursor):
     _add_column_if_missing(cursor, "user_feedback", "feedback_type TEXT NOT NULL DEFAULT 'helpful'")
 
 
+@migration(5, "extraction_tracking")
+def migrate_005_extraction_tracking(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "extraction_runs", "unresolved_records_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "tasks", "has_conflict INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "tasks", "conflict_notes TEXT")
+    _add_column_if_missing(cursor, "decisions", "has_conflict INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "decisions", "conflict_notes TEXT")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS extraction_processed_messages (
+        workspace_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        extraction_run_id TEXT NOT NULL,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        processed_at TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, message_id, schema_version),
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE
+    );
+    """)
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

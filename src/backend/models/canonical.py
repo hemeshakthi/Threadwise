@@ -39,6 +39,7 @@ class TaskEventCreate(BaseModel):
     task_id: str | None = None
     event_type: str  # CREATED, ASSIGNED, REASSIGNED, PROGRESS_UPDATED, COMPLETED, BLOCKED, UNASSIGNED, USER_CORRECTED
     title: str
+    normalized_title: str | None = None
     owner_entity_id: str | None = None
     owner_name: str | None = None
     status_value: str  # open, assigned, in_progress, completed, pending, blocked, unassigned, unknown
@@ -76,6 +77,8 @@ class TaskProjectionResponse(ProvenanceMixin):
     commitment_date: str | None = None
     blocker_summary: str | None = None
     latest_event_id: str | None = None
+    has_conflict: bool = False
+    conflict_notes: str | None = None
     evidence_ids: list[str] = Field(default_factory=list)
 
 class TaskCorrectionRequest(BaseModel):
@@ -127,6 +130,8 @@ class DecisionProjectionResponse(ProvenanceMixin):
     confirmed_by: list[str] = Field(default_factory=list)
     superseded_by_decision_id: str | None = None
     latest_event_id: str | None = None
+    has_conflict: bool = False
+    conflict_notes: str | None = None
     evidence_ids: list[str] = Field(default_factory=list)
 
 class DecisionCorrectionRequest(BaseModel):
@@ -225,3 +230,39 @@ class AuditEventResponse(BaseModel):
     new_state_json: str | None = None
     reason: str | None = None
     recorded_at: str
+
+class OwnerSummaryResponse(BaseModel):
+    owner_name: str
+    assigned_tasks: list[TaskProjectionResponse] = Field(default_factory=list)
+    completed_count: int = 0
+    in_progress_count: int = 0
+    unconfirmed_count: int = 0
+    blocked_count: int = 0
+
+class UnresolvedItemsResponse(BaseModel):
+    workspace_id: str
+    unassigned_tasks: list[TaskProjectionResponse] = Field(default_factory=list)
+    proposed_tasks: list[TaskProjectionResponse] = Field(default_factory=list)
+    unconfirmed_completions: list[TaskProjectionResponse] = Field(default_factory=list)
+    conflicting_tasks: list[TaskProjectionResponse] = Field(default_factory=list)
+    unresolved_decisions: list[DecisionProjectionResponse] = Field(default_factory=list)
+    unresolved_extraction_notes: list[str] = Field(default_factory=list)
+
+class ExtractionRequest(BaseModel):
+    source_id: str | None = None
+    reconcile: bool = False
+
+class ExtractionRunDetail(BaseModel):
+    id: str
+    workspace_id: str
+    source_id: str
+    source_version_id: str | None = None
+    extraction_method: str
+    model_version: str
+    schema_version: str
+    status: str
+    items_extracted: int = 0
+    unresolved_records: list[dict] = Field(default_factory=list)
+    error_message: str | None = None
+    started_at: str
+    finished_at: str | None = None
