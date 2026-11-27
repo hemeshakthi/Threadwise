@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from src.backend.services.execution_service import ExecutionService
+from src.backend.services.signal_service import SignalService
 from src.backend.services.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}", tags=["Execution Intelligence"])
@@ -74,7 +75,7 @@ def extract_dependencies_and_milestones(workspace_id: str):
 def add_dependency(workspace_id: str, payload: AddDependencyRequest):
     _require_workspace(workspace_id)
     try:
-        return ExecutionService.add_manual_dependency(
+        res = ExecutionService.add_manual_dependency(
             workspace_id=workspace_id,
             from_task_id=payload.from_task_id,
             to_task_id=payload.to_task_id,
@@ -83,6 +84,8 @@ def add_dependency(workspace_id: str, payload: AddDependencyRequest):
             rationale=payload.rationale,
             actor=payload.actor,
         )
+        SignalService.recompute_signals(workspace_id)
+        return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -91,7 +94,7 @@ def add_dependency(workspace_id: str, payload: AddDependencyRequest):
 def review_dependency(workspace_id: str, edge_id: str, payload: ReviewDependencyRequest):
     _require_workspace(workspace_id)
     try:
-        return ExecutionService.review_dependency(
+        res = ExecutionService.review_dependency(
             workspace_id=workspace_id,
             edge_id=edge_id,
             action=payload.action,
@@ -101,6 +104,8 @@ def review_dependency(workspace_id: str, edge_id: str, payload: ReviewDependency
             reason=payload.reason,
             actor=payload.actor,
         )
+        SignalService.recompute_signals(workspace_id)
+        return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -109,7 +114,7 @@ def review_dependency(workspace_id: str, edge_id: str, payload: ReviewDependency
 def correct_milestone(workspace_id: str, milestone_id: str, payload: MilestoneCorrectionRequest):
     _require_workspace(workspace_id)
     try:
-        return ExecutionService.correct_milestone(
+        res = ExecutionService.correct_milestone(
             workspace_id=workspace_id,
             milestone_id=milestone_id,
             status_value=payload.status_value,
@@ -120,6 +125,8 @@ def correct_milestone(workspace_id: str, milestone_id: str, payload: MilestoneCo
             evidence_id=payload.evidence_id,
             actor=payload.actor,
         )
+        SignalService.recompute_signals(workspace_id)
+        return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 

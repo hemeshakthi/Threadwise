@@ -408,6 +408,23 @@ class IngestionService:
                     (status, total_records, total_records, json.dumps(warnings_list), finished_at, job_id)
                 )
 
+            # Recompute extraction & proactive signals if this workspace already tracks intelligence
+            with get_db() as conn:
+                c2 = conn.cursor()
+                c2.execute("SELECT COUNT(*) FROM proactive_signals WHERE workspace_id = ?", (workspace_id,))
+                has_signals = c2.fetchone()[0] > 0
+                c2.execute("SELECT COUNT(*) FROM extraction_runs WHERE workspace_id = ?", (workspace_id,))
+                has_extractions = c2.fetchone()[0] > 0
+            if has_signals or has_extractions:
+                try:
+                    from src.backend.services.extraction_service import ExtractionService
+                    from src.backend.services.signal_service import SignalService
+                    ExtractionService.run_incremental(workspace_id, source_id=source_id)
+                    if has_signals:
+                        SignalService.recompute_signals(workspace_id)
+                except Exception:
+                    pass
+
             return IngestionReport(
                 source_id=source_id,
                 source_version_id=version_id,

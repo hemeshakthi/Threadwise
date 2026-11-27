@@ -722,3 +722,81 @@ export interface WorkloadAnalysisResponse {
   };
   methodology_note: string;
 }
+
+// Phase 12 — Proactive Risks, Knowledge Gaps & Project Pulse
+export interface ProactiveSignalItem {
+  id: string;
+  workspace_id: string;
+  dedup_key: string;
+  signal_type: string;
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  explanation: string;
+  affected_entities: Array<{ kind: string; id: string; label: string }>;
+  evidence_ids: string[];
+  citations: ResolvedCitation[];
+  detection_method: string;
+  scope_reviewed: string;
+  detected_at: string;
+  updated_at: string;
+  source_freshness: string | null;
+  status: 'new' | 'acknowledged' | 'dismissed' | 'snoozed' | 'resolved';
+  snoozed_until: string | null;
+  owner_name: string | null;
+  recommended_next_action: string;
+  resolved_at: string | null;
+  resolution_note: string | null;
+  history?: Array<{
+    id: string;
+    event_type: string;
+    previous_status: string | null;
+    new_status: string;
+    actor: string;
+    note: string | null;
+    recorded_at: string;
+  }>;
+}
+
+export interface SignalsListResponse {
+  workspace_id: string;
+  items: ProactiveSignalItem[];
+  counts: {
+    total_returned: number;
+    active_high: number;
+    active_medium: number;
+    active_low: number;
+    by_status: Record<string, number>;
+  };
+  methodology_note: string;
+}
+
+export interface ProjectPulseResponse {
+  workspace_id: string;
+  period: { start_iso: string; end_iso: string; days: number };
+  newly_changed_items: Array<{
+    kind: string;
+    label: string;
+    actor: string | null;
+    status: string;
+    occurred_at: string;
+    evidence_id: string;
+    citation: ResolvedCitation | null;
+  }>;
+  recent_sources: Array<{ id: string; filename: string; version: number; updated_at: string; record_count: number }>;
+  open_work: {
+    total_open: number;
+    unassigned: number;
+    blocked: number;
+    items: Array<{ id: string; title: string; owner_name: string | null; status: string }>;
+  };
+  milestones_summary: {
+    confirmed_completed: Array<{ id: string; title: string; actual_date_iso: string | null }>;
+    active_or_upcoming: Array<{ id: string; title: string; target_date_iso: string | null; status: string }>;
+    completion_unconfirmed_count: number;
+  };
+  active_signals: {
+    counts: SignalsListResponse['counts'];
+    items: ProactiveSignalItem[];
+  };
+  methodology_note: string;
+}

@@ -16,6 +16,7 @@ from src.backend.repositories.evidence_repo import EvidenceRepository
 from src.backend.services.execution_service import ExecutionService
 from src.backend.services.extraction_service import ExtractionService
 from src.backend.services.ingestion_service import IngestionService
+from src.backend.services.signal_service import SignalService
 from src.backend.services.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}", tags=["Task & Decision Intelligence"])
@@ -31,11 +32,13 @@ def trigger_extraction(workspace_id: str, payload: ExtractionRequest | None = No
     _require_workspace(workspace_id)
     req = payload or ExtractionRequest()
     try:
-        return ExtractionService.run_incremental(
+        res = ExtractionService.run_incremental(
             workspace_id=workspace_id,
             source_id=req.source_id,
             reconcile=req.reconcile,
         )
+        SignalService.recompute_signals(workspace_id)
+        return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -77,7 +80,9 @@ def get_task_history(workspace_id: str, task_id: str):
 def correct_task(workspace_id: str, task_id: str, payload: TaskCorrectionRequest):
     _require_workspace(workspace_id)
     try:
-        return CanonicalRepository.correct_task(workspace_id, task_id, payload)
+        updated = CanonicalRepository.correct_task(workspace_id, task_id, payload)
+        SignalService.recompute_signals(workspace_id)
+        return updated
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -121,7 +126,9 @@ def get_decision_history(workspace_id: str, decision_id: str):
 def correct_decision(workspace_id: str, decision_id: str, payload: DecisionCorrectionRequest):
     _require_workspace(workspace_id)
     try:
-        return CanonicalRepository.correct_decision(workspace_id, decision_id, payload)
+        updated = CanonicalRepository.correct_decision(workspace_id, decision_id, payload)
+        SignalService.recompute_signals(workspace_id)
+        return updated
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 

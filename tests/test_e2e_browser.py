@@ -92,6 +92,15 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             ov_panel.wait_for(timeout=8000)
             ov_panel.get_by_text("Razorpay").first.wait_for(timeout=8000)
 
+            # Verify Phase 12 Overview Risk Panel & "Why am I seeing this?" modal
+            risk_panel = ov_panel.get_by_test_id("overview-risk-panel")
+            risk_panel.wait_for(timeout=8000)
+            risk_panel.get_by_role("button", name="Why am I seeing this?").first.click()
+            sig_modal = page.get_by_test_id("signal-detail-modal")
+            sig_modal.wait_for(timeout=8000)
+            assert "Scope Reviewed:" in sig_modal.inner_text()
+            sig_modal.get_by_role("button", name="Close signal detail").click()
+
             page.get_by_role("button", name="Tasks", exact=True).click()
             tasks_panel = page.get_by_test_id("tasks-panel")
             tasks_panel.wait_for(timeout=8000)

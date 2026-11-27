@@ -142,6 +142,7 @@ class WorkspaceService:
             external_search_enabled=bool(row["external_search_enabled"]),
             llm_provider=row["llm_provider"],
             embedding_model=row["embedding_model"],
+            stale_source_threshold_days=row["stale_source_threshold_days"] if "stale_source_threshold_days" in row.keys() else None,
             schema_version=row["schema_version"],
             updated_at=row["updated_at"]
         )
@@ -152,6 +153,10 @@ class WorkspaceService:
         if not existing:
             return None
         now = datetime.now(timezone.utc).isoformat()
+        new_stale = (
+            None if data.stale_source_threshold_days == 0
+            else (data.stale_source_threshold_days if data.stale_source_threshold_days is not None else existing.stale_source_threshold_days)
+        )
         with get_db() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -161,6 +166,7 @@ class WorkspaceService:
                     external_search_enabled = ?,
                     llm_provider = ?,
                     embedding_model = ?,
+                    stale_source_threshold_days = ?,
                     updated_at = ?
                 WHERE workspace_id = ?
                 """,
@@ -169,6 +175,7 @@ class WorkspaceService:
                     1 if (data.external_search_enabled if data.external_search_enabled is not None else existing.external_search_enabled) else 0,
                     data.llm_provider if data.llm_provider is not None else existing.llm_provider,
                     data.embedding_model if data.embedding_model is not None else existing.embedding_model,
+                    new_stale,
                     now,
                     workspace_id
                 )

@@ -6,6 +6,7 @@ import {
 } from '../types';
 import { api } from '../api/client';
 import { EvidenceModal } from './EvidenceModal';
+import { OverviewRiskPanel } from './OverviewRiskPanel';
 import { formatStatusLabel, isUnknownStatus, statusBadgeClass } from '../utils/statusDisplay';
 import {
   Activity,
@@ -224,6 +225,13 @@ export const OverviewPanel: React.FC<Props> = ({
           <div className="text-2xl font-bold text-slate-300 mt-1">{counts.superseded_decisions}</div>
         </div>
       </div>
+
+      {/* Phase 12 — Proactive Risks, Knowledge Gaps & Project Pulse */}
+      <OverviewRiskPanel
+        workspaceId={workspaceId}
+        onInspectCitation={openEvidence}
+        onNavigateTab={onNavigateTab}
+      />
 
       {/* Confirmed Decisions & Superseded Decisions */}
       <div className="bg-slate-800/80 border border-slate-700/60 rounded-xl p-5 space-y-4">

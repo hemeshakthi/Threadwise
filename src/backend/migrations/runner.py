@@ -827,6 +827,57 @@ def migrate_009_phase11(cursor: sqlite3.Cursor):
     _add_column_if_missing(cursor, "tasks", "effort_label TEXT")
 
 
+@migration(10, "proactive_signals_and_freshness")
+def migrate_010_phase12(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "workspace_settings", "stale_source_threshold_days INTEGER")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS proactive_signals (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        dedup_key TEXT NOT NULL,
+        signal_type TEXT NOT NULL,
+        severity TEXT NOT NULL, -- high, medium, low
+        title TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        affected_entities_json TEXT NOT NULL DEFAULT '[]',
+        evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+        detection_method TEXT NOT NULL,
+        scope_reviewed TEXT NOT NULL,
+        detected_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        source_freshness TEXT,
+        status TEXT NOT NULL DEFAULT 'new', -- new, acknowledged, dismissed, snoozed, resolved
+        snoozed_until TEXT,
+        owner_name TEXT,
+        recommended_next_action TEXT NOT NULL,
+        resolved_at TEXT,
+        resolution_note TEXT,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        UNIQUE(workspace_id, dedup_key)
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_signals_ws_status ON proactive_signals(workspace_id, status);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS signal_events (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        signal_id TEXT NOT NULL,
+        event_type TEXT NOT NULL, -- DETECTED, RECOMPUTED, ACKNOWLEDGED, DISMISSED, SNOOZED, RESOLVED, REOPENED
+        previous_status TEXT,
+        new_status TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT 'system',
+        note TEXT,
+        resolution_evidence_id TEXT,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (signal_id) REFERENCES proactive_signals(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_signal_events_sid ON signal_events(signal_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

@@ -23,6 +23,7 @@ class WorkspaceSettings(BaseModel):
     external_search_enabled: bool = False
     llm_provider: str | None = None
     embedding_model: str | None = None
+    stale_source_threshold_days: int | None = None
     schema_version: str = "1.0"
     updated_at: str
 
@@ -31,3 +32,4 @@ class WorkspaceSettingsUpdate(BaseModel):
     external_search_enabled: bool | None = None
     llm_provider: str | None = None
     embedding_model: str | None = None
+    stale_source_threshold_days: int | None = Field(None, ge=0, le=3650)

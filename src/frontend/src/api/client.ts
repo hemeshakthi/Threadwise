@@ -28,6 +28,9 @@ import {
   DependenciesOverviewResponse,
   MilestoneDetailItem,
   WorkloadAnalysisResponse,
+  SignalsListResponse,
+  ProactiveSignalItem,
+  ProjectPulseResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -574,6 +577,65 @@ export const api = {
     const qs = q.toString() ? `?${q.toString()}` : '';
     const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/workload${qs}`);
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load workload analysis'));
+    return res.json();
+  },
+
+  // Phase 12 — Proactive Signals, Knowledge Gaps & Project Pulse
+  async getSignals(
+    workspaceId: string,
+    params?: { status?: string; severity?: string; signal_type?: string; include_resolved?: boolean; include_dismissed?: boolean }
+  ): Promise<SignalsListResponse> {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.severity) q.set('severity', params.severity);
+    if (params?.signal_type) q.set('signal_type', params.signal_type);
+    if (params?.include_resolved) q.set('include_resolved', 'true');
+    if (params?.include_dismissed) q.set('include_dismissed', 'true');
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/signals${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load risk signals'));
+    return res.json();
+  },
+
+  async recomputeSignals(workspaceId: string): Promise<SignalsListResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/signals/recompute`, { method: 'POST' });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Signal recomputation failed'));
+    return res.json();
+  },
+
+  async getSignalDetail(workspaceId: string, signalId: string): Promise<ProactiveSignalItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/signals/${signalId}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load signal detail'));
+    return res.json();
+  },
+
+  async updateSignalStatus(
+    workspaceId: string,
+    signalId: string,
+    payload: { action: 'acknowledge' | 'dismiss' | 'snooze' | 'resolve' | 'reopen'; note?: string; snoozed_until?: string }
+  ): Promise<ProactiveSignalItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/signals/${signalId}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Signal status update failed'));
+    return res.json();
+  },
+
+  async getProjectPulse(workspaceId: string, days: number = 7): Promise<ProjectPulseResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/pulse?days=${days}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load project pulse'));
+    return res.json();
+  },
+
+  async updateStaleThreshold(workspaceId: string, days: number | null): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stale_source_threshold_days: days ?? 0 }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update settings'));
     return res.json();
   },
 };
