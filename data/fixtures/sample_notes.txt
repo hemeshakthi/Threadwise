@@ -1,0 +1,3 @@
+Meeting Notes:
+1. Live deployed link required by professor for demo day.
+2. Localhost presentations not permitted.

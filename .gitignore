@@ -25,6 +25,7 @@ htmlcov/
 *.db
 *.sqlite
 *.sqlite3
+data/storage/
 data/workspaces/
 data/user_uploads/
 
