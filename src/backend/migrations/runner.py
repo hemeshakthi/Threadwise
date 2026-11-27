@@ -600,6 +600,50 @@ def migrate_002_canonical_foundation(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_workspace ON audit_events(workspace_id);")
 
 
+@migration(3, "retrieval_and_embeddings")
+def migrate_003_retrieval_and_embeddings(cursor: sqlite3.Cursor):
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS message_embeddings (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        message_id TEXT,
+        block_id TEXT,
+        model_name TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        dim INTEGER NOT NULL,
+        vector_blob BLOB NOT NULL,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (block_id) REFERENCES document_blocks(id) ON DELETE CASCADE,
+        CHECK ((message_id IS NOT NULL AND block_id IS NULL) OR (message_id IS NULL AND block_id IS NOT NULL)),
+        UNIQUE(workspace_id, message_id, block_id, model_name, model_version)
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_emb_ws_model ON message_embeddings(workspace_id, model_name, model_version);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS retrieval_logs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        route_selected TEXT NOT NULL,
+        parse_ms REAL NOT NULL,
+        structured_ms REAL NOT NULL,
+        lexical_ms REAL NOT NULL,
+        dense_ms REAL NOT NULL,
+        fusion_ms REAL NOT NULL,
+        rerank_ms REAL NOT NULL,
+        total_ms REAL NOT NULL,
+        candidate_count INTEGER NOT NULL,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ret_logs_ws ON retrieval_logs(workspace_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

@@ -1,0 +1,11 @@
+01/09/26, 10:00 AM - Sneha created group "AgroPulse IoT"
+01/09/26, 10:05 AM - Sneha: Welcome team! Let's finalize sensor pipeline.
+01/09/26, 10:10 AM - Vikram: MQTT broker Mosquitto use karte hain, lightweight hai.
+01/09/26, 10:12 AM - Tara: agreed. Mosquitto final.
+02/09/26, 4:00 PM - Sneha: Task split: Vikram - MQTT ingestion, Tara - dashboard charts, Arjun - alert SMS.
+05/09/26, 6:30 PM - Arjun: yaar SMS gateway Twilio mein billing card chahiye. Mere paas nahi hai.
+05/09/26, 6:45 PM - Sneha: ok Twilio drop. Telegram bot alerts use karte hain instead.
+08/09/26, 9:00 PM - Vikram: MQTT ingestion khatam ho gaya, merged to main.
+10/09/26, 11:15 AM - Tara: dashboard charts 50% hue hain, weather API bacha hai.
+12/09/26, 3:20 PM - Arjun: Telegram bot bhi ho gaya! Wait, calibration module kaun karega? Koi nahi le raha.
+12/09/26, 3:25 PM - Sneha: calibration abhi unassigned hai, Friday meet mein dekhte hain.

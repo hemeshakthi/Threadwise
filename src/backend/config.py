@@ -22,9 +22,12 @@ class Settings(BaseSettings):
         ".txt", ".zip", ".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".md"
     ]
     
-    # Optional LLM API keys
+    # Optional LLM & Embedding settings
     GEMINI_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
+    EMBEDDING_PROVIDER: str = "local_subword"  # local_subword | local_transformer | gemini | openai
+    EMBEDDING_MODEL: str = "local-subword-hinglish-v1"
+    EMBEDDING_DIM: int = 256
     
     LOG_LEVEL: str = "INFO"
 
