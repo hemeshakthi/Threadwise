@@ -646,7 +646,6 @@ npm run build --prefix src/frontend
 - **Image OCR & Audio/Video Transcription:** Without local engines (`tesseract`, `rapidocr_onnxruntime`, `faster_whisper`) or API keys, visual images remain `not_yet_interpreted` and audio/video files remain `transcription_unavailable`.
 - **20k Cold Sync Latency:** First uncached query on large (`20k+`) datasets incurs the `LEFT JOIN` planner overhead described in Section 11 (`6.53 ms` once cached).
 - **Rule-Based Extraction Boundaries:** Offline mode handles common English/Hinglish task and decision patterns cleanly, while multi-turn sarcasm or heavily abbreviated slang benefits from optional LLM configuration or manual UI corrections.
-- **Demo Walkthrough Video:** Not yet recorded (`docs/FINAL_NOTES.md`).
 
 ### Future Roadmap
 - Replace `sync_workspace_embeddings` `LEFT JOIN` with indexed `NOT EXISTS` lookups for sub-second uncached `20k–100k` cold queries.
