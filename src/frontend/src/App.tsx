@@ -6,6 +6,10 @@ import { SourceUploader } from './components/SourceUploader';
 import { SourceList } from './components/SourceList';
 import { ImportReportModal } from './components/ImportReportModal';
 import { AssistantPanel } from './components/AssistantPanel';
+import { OverviewPanel } from './components/OverviewPanel';
+import { TasksPanel } from './components/TasksPanel';
+import { DecisionsPanel } from './components/DecisionsPanel';
+import { TimelinePanel } from './components/TimelinePanel';
 import {
   Brain,
   FolderKanban,
@@ -13,13 +17,18 @@ import {
   Layers,
   AlertCircle,
   Sparkles,
+  CheckSquare,
+  GitBranch,
+  Clock,
 } from 'lucide-react';
+
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
-  const [activeTab, setActiveTab] = useState<'assistant' | 'ingestion' | 'overview'>('assistant');
+  const [activeTab, setActiveTab] = useState<AppTab>('assistant');
   const [latestReport, setLatestReport] = useState<IngestionReport | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
@@ -177,7 +186,7 @@ export const App: React.FC = () => {
         {activeWorkspace ? (
           <>
             {/* Workspace Navigation Bar */}
-            <div className="flex border-b border-slate-800 space-x-2">
+            <div className="flex flex-wrap border-b border-slate-800 gap-1">
               <button
                 onClick={() => setActiveTab('assistant')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
@@ -191,6 +200,54 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('overview')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'overview'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Activity className="w-4 h-4" />
+                <span>Project Overview</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('tasks')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'tasks'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <CheckSquare className="w-4 h-4" />
+                <span>Tasks</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('decisions')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'decisions'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <GitBranch className="w-4 h-4" />
+                <span>Decisions</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('timeline')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'timeline'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+                <span>Timeline</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -201,23 +258,32 @@ export const App: React.FC = () => {
                 <Layers className="w-4 h-4" />
                 <span>Source Ingestion & Messages</span>
               </button>
-
-              <button
-                onClick={() => setActiveTab('overview')}
-                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
-                  activeTab === 'overview'
-                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Activity className="w-4 h-4" />
-                <span>Workspace Summary</span>
-              </button>
             </div>
 
             {/* AI Assistant Tab */}
             {activeTab === 'assistant' && (
               <AssistantPanel workspaceId={activeWorkspace.id} sources={sources} />
+            )}
+
+            {/* Overview Tab */}
+            {activeTab === 'overview' && (
+              <OverviewPanel
+                workspaceId={activeWorkspace.id}
+                workspaceName={activeWorkspace.name}
+                sources={sources}
+                onNavigateTab={(tab) => setActiveTab(tab)}
+              />
+            )}
+
+            {/* Tasks Tab */}
+            {activeTab === 'tasks' && <TasksPanel workspaceId={activeWorkspace.id} />}
+
+            {/* Decisions Tab */}
+            {activeTab === 'decisions' && <DecisionsPanel workspaceId={activeWorkspace.id} />}
+
+            {/* Timeline Tab */}
+            {activeTab === 'timeline' && (
+              <TimelinePanel workspaceId={activeWorkspace.id} sources={sources} />
             )}
 
             {/* Ingestion Tab */}
@@ -233,38 +299,6 @@ export const App: React.FC = () => {
                   sources={sources}
                   onDeleteSource={handleDeleteSource}
                 />
-              </div>
-            )}
-
-            {/* Overview Tab */}
-            {activeTab === 'overview' && (
-              <div className="bg-slate-800/80 border border-slate-700/60 rounded-xl p-6 shadow-lg space-y-4">
-                <h3 className="font-bold text-base text-slate-100 flex items-center space-x-2">
-                  <Activity className="w-4 h-4 text-emerald-400" />
-                  <span>Workspace Overview: {activeWorkspace.name}</span>
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="bg-slate-900/60 border border-slate-700/60 p-4 rounded-xl">
-                    <span className="text-xs text-slate-400 uppercase font-semibold">Total Sources</span>
-                    <div className="text-2xl font-bold text-slate-100 mt-1">{sources.length}</div>
-                  </div>
-                  <div className="bg-slate-900/60 border border-slate-700/60 p-4 rounded-xl">
-                    <span className="text-xs text-slate-400 uppercase font-semibold">Indexed Messages</span>
-                    <div className="text-2xl font-bold text-emerald-400 mt-1">
-                      {sources
-                        .filter((s) => s.file_type === 'whatsapp')
-                        .reduce((acc, curr) => acc + curr.record_count, 0)}
-                    </div>
-                  </div>
-                  <div className="bg-slate-900/60 border border-slate-700/60 p-4 rounded-xl">
-                    <span className="text-xs text-slate-400 uppercase font-semibold">Document Blocks</span>
-                    <div className="text-2xl font-bold text-teal-400 mt-1">
-                      {sources
-                        .filter((s) => s.file_type !== 'whatsapp')
-                        .reduce((acc, curr) => acc + curr.record_count, 0)}
-                    </div>
-                  </div>
-                </div>
               </div>
             )}
           </>

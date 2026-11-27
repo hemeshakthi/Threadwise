@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
+from src.backend.database import get_db
 from src.backend.models.canonical import (
     AuditEventResponse,
     DecisionCorrectionRequest,
@@ -13,6 +14,7 @@ from src.backend.models.canonical import (
 from src.backend.repositories.canonical_repo import CanonicalRepository
 from src.backend.repositories.evidence_repo import EvidenceRepository
 from src.backend.services.extraction_service import ExtractionService
+from src.backend.services.ingestion_service import IngestionService
 from src.backend.services.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}", tags=["Task & Decision Intelligence"])
@@ -45,10 +47,17 @@ def list_extraction_runs(workspace_id: str):
 def list_tasks(
     workspace_id: str,
     status: str | None = Query(None),
-    owner: str | None = Query(None)
+    owner: str | None = Query(None),
+    search: str | None = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
 ):
     _require_workspace(workspace_id)
-    return CanonicalRepository.list_tasks(workspace_id, status=status, owner=owner)
+    items = CanonicalRepository.list_tasks(workspace_id, status=status, owner=owner)
+    if search:
+        q = search.lower()
+        items = [t for t in items if q in t.title.lower() or (t.current_owner_name and q in t.current_owner_name.lower())]
+    return items[offset: offset + limit]
 
 @router.get("/tasks/{task_id}/history")
 def get_task_history(workspace_id: str, task_id: str):
@@ -77,9 +86,22 @@ def list_owners(workspace_id: str):
     return ExtractionService.get_owner_summaries(workspace_id)
 
 @router.get("/decisions", response_model=list[DecisionProjectionResponse])
-def list_decisions(workspace_id: str, status: str | None = Query(None)):
+def list_decisions(
+    workspace_id: str,
+    status: str | None = Query(None),
+    topic: str | None = Query(None),
+    search: str | None = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
     _require_workspace(workspace_id)
-    return CanonicalRepository.list_decisions(workspace_id, status=status)
+    items = CanonicalRepository.list_decisions(workspace_id, status=status)
+    if topic:
+        items = [d for d in items if d.normalized_topic == topic.lower()]
+    if search:
+        q = search.lower()
+        items = [d for d in items if q in d.current_decision_text.lower() or q in d.topic.lower()]
+    return items[offset: offset + limit]
 
 @router.get("/decisions/{decision_id}/history")
 def get_decision_history(workspace_id: str, decision_id: str):
@@ -111,3 +133,152 @@ def get_unresolved_items(workspace_id: str):
 def list_audit_events(workspace_id: str):
     _require_workspace(workspace_id)
     return CanonicalRepository.list_audit_events(workspace_id)
+
+@router.get("/milestones")
+def list_milestones(workspace_id: str):
+    _require_workspace(workspace_id)
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM milestones WHERE workspace_id = ? ORDER BY occurred_at DESC",
+            (workspace_id,)
+        )
+        rows = [dict(r) for r in cursor.fetchall()]
+    for r in rows:
+        cit = EvidenceRepository.resolve_citation(workspace_id, r["evidence_id"])
+        r["citation"] = cit.model_dump() if cit else None
+    return rows
+
+@router.get("/timeline")
+def get_timeline(
+    workspace_id: str,
+    start_date: str | None = Query(None),
+    end_date: str | None = Query(None),
+    sender: str | None = Query(None),
+    source_id: str | None = Query(None),
+    search: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    _require_workspace(workspace_id)
+    clauses = [
+        "m.workspace_id = ?",
+        "m.is_deleted = 0",
+        "(s.current_version_id IS NULL OR m.source_version_id = s.current_version_id)"
+    ]
+    params: list = [workspace_id]
+    if start_date:
+        clauses.append("m.occurred_at >= ?")
+        params.append(start_date)
+    if end_date:
+        clauses.append("m.occurred_at <= ?")
+        params.append(end_date)
+    if sender:
+        clauses.append("m.sender = ?")
+        params.append(sender)
+    if source_id:
+        clauses.append("m.source_id = ?")
+        params.append(source_id)
+    if search:
+        clauses.append("m.content LIKE ?")
+        params.append(f"%{search}%")
+
+    where_sql = " AND ".join(clauses)
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT COUNT(*) FROM messages m JOIN sources s ON s.id = m.source_id WHERE {where_sql}",
+            params
+        )
+        total = cursor.fetchone()[0]
+
+        cursor.execute(
+            f"""
+            SELECT m.id, m.source_id, s.filename AS source_filename, m.line_start, m.line_end,
+                   m.raw_timestamp, m.occurred_at, m.sender, m.content, m.message_type,
+                   m.is_system, m.is_media, m.is_edited
+            FROM messages m
+            JOIN sources s ON s.id = m.source_id
+            WHERE {where_sql}
+            ORDER BY m.occurred_at ASC, m.line_start ASC
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset]
+        )
+        items = [dict(r) for r in cursor.fetchall()]
+
+        cursor.execute(
+            "SELECT DISTINCT sender FROM messages WHERE workspace_id = ? AND sender IS NOT NULL ORDER BY sender ASC",
+            (workspace_id,)
+        )
+        participants = [r["sender"] for r in cursor.fetchall()]
+
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "participants": participants,
+        "items": items
+    }
+
+@router.get("/overview")
+def get_workspace_overview(workspace_id: str):
+    _require_workspace(workspace_id)
+    tasks = CanonicalRepository.list_tasks(workspace_id)
+    decisions = CanonicalRepository.list_decisions(workspace_id)
+    owners = ExtractionService.get_owner_summaries(workspace_id)
+    unresolved = ExtractionService.get_unresolved_items(workspace_id)
+    sources = IngestionService.list_sources(workspace_id)
+    milestones = list_milestones(workspace_id)
+
+    confirmed_decisions = [d.model_dump() for d in decisions if d.current_status == "confirmed"]
+    superseded_decisions = [d.model_dump() for d in decisions if d.current_status == "superseded"]
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT 'task' AS kind, title AS label, owner_name AS actor, status_value AS status,
+                   occurred_at, evidence_id
+            FROM task_events
+            WHERE workspace_id = ?
+            UNION ALL
+            SELECT 'decision' AS kind, topic AS label, proposed_by AS actor, status_value AS status,
+                   occurred_at, evidence_id
+            FROM decision_events
+            WHERE workspace_id = ?
+            ORDER BY occurred_at DESC
+            LIMIT 12
+            """,
+            (workspace_id, workspace_id)
+        )
+        recent_events = [dict(r) for r in cursor.fetchall()]
+
+    for ev in recent_events:
+        cit = EvidenceRepository.resolve_citation(workspace_id, ev["evidence_id"])
+        ev["citation"] = cit.model_dump() if cit else None
+
+    counts = {
+        "total_tasks": len(tasks),
+        "confirmed_completed": sum(1 for t in tasks if t.current_status == "completed"),
+        "completion_unconfirmed": sum(1 for t in tasks if t.current_status == "completion_unconfirmed"),
+        "in_progress": sum(1 for t in tasks if t.current_status in ["in_progress", "assigned"]),
+        "blocked": sum(1 for t in tasks if t.current_status == "blocked"),
+        "unassigned": len(unresolved["unassigned_tasks"]),
+        "conflicting": len(unresolved["conflicting_tasks"]),
+        "confirmed_decisions": len(confirmed_decisions),
+        "superseded_decisions": len(superseded_decisions),
+    }
+
+    return {
+        "workspace_id": workspace_id,
+        "counts": counts,
+        "confirmed_decisions": confirmed_decisions,
+        "superseded_decisions": superseded_decisions,
+        "tasks": [t.model_dump() for t in tasks],
+        "owners": owners,
+        "unresolved": unresolved,
+        "milestones": milestones,
+        "recent_events": recent_events,
+        "sources": [s.model_dump() for s in sources],
+    }

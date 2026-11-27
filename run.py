@@ -4,18 +4,19 @@ Project Memory — Team Intelligence Platform
 Command Line Interface & Application Runner
 
 Usage:
-    python run.py --chat <path_to_chat_file> [--question "..."]
+    python run.py --chat <path_to_chat_file> [--question "..."] [--state] [--json]
     python run.py --serve [--port 8000] [--host 127.0.0.1]
     python run.py --help
 """
 
 import sys
+import json
 import argparse
 import tempfile
 import shutil
 from pathlib import Path
 
-# Add repository root to pythonpath
+# Add repository root to pythonpath regardless of current working directory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from src.backend.config import settings
@@ -75,44 +76,62 @@ def _print_answer(ans):
             print(f"  - [{rc.raw_timestamp} | {rc.sender or 'System'} | Line {rc.line_start}] {rc.exact_excerpt}")
     print("-" * 60)
 
-def run_chat_cli(chat_path: Path, question: str | None = None, no_interactive: bool = False):
+def run_chat_cli(
+    chat_path: Path,
+    question: str | None = None,
+    show_state: bool = False,
+    json_output: bool = False,
+    no_interactive: bool = False,
+):
     """
-    Ingests and parses any WhatsApp export chat file, displaying parsing metrics
-    and supporting grounded Q&A with evidence citations.
+    Ingests any WhatsApp export chat file from any working directory,
+    displays State of the Project, and answers questions with grounded citations.
     """
-    if not chat_path.exists():
-        print(f"Error: Chat file not found: {chat_path}", file=sys.stderr)
+    resolved_path = chat_path.expanduser().resolve()
+    if not resolved_path.exists():
+        print(f"Error: Chat file not found at '{resolved_path}'. Check the file path and try again.", file=sys.stderr)
         sys.exit(1)
-
-    print(f"\n========================================================")
-    print(f"  Project Memory — WhatsApp Chat Intelligence")
-    print(f"========================================================")
-    print(f"Reading chat file: {chat_path.resolve()}\n")
+    if not resolved_path.is_file():
+        print(f"Error: '{resolved_path}' is a directory, not a chat file.", file=sys.stderr)
+        sys.exit(1)
+    if resolved_path.suffix.lower() not in {".txt", ".zip"}:
+        print(f"Error: Unsupported file extension '{resolved_path.suffix}'. Expected a WhatsApp .txt or .zip export.", file=sys.stderr)
+        sys.exit(1)
+    if resolved_path.stat().st_size == 0:
+        print(f"Error: Chat file '{resolved_path}' is empty (0 bytes).", file=sys.stderr)
+        sys.exit(1)
 
     parser = WhatsAppParser()
     try:
-        result = parser.parse(chat_path)
+        result = parser.parse(resolved_path)
     except Exception as e:
-        print(f"Error parsing chat file: {e}", file=sys.stderr)
+        print(f"Error parsing chat file '{resolved_path}': {e}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"[+] Total Lines Ingested: {result.total_lines}")
-    print(f"[+] Total Messages Parsed: {len(result.messages)}")
-    print(f"[+] Active Participants ({len(result.participants)}): {', '.join(result.participants)}")
-    print(f"[+] Timeline: {result.date_range_start or 'N/A'} to {result.date_range_end or 'N/A'}")
-    print(f"[+] Media Placeholders Detected: {sum(1 for m in result.messages if m.is_media)}")
-    print(f"[+] Deleted Messages Detected: {sum(1 for m in result.messages if m.is_deleted)}")
-    print(f"[+] Edited Messages Detected: {sum(1 for m in result.messages if m.is_edited)}")
-    print(f"[+] Multiline Messages: {sum(1 for m in result.messages if m.line_start != m.line_end)}")
+    if len(result.messages) == 0:
+        print(f"Error: No valid WhatsApp messages found in '{resolved_path}'. Verify it is a WhatsApp text export.", file=sys.stderr)
+        sys.exit(1)
 
-    if result.warnings:
-        print(f"\n[!] Warnings ({len(result.warnings)}):")
-        for w in result.warnings[:5]:
-            print(f"    - {w}")
-    else:
-        print(f"[+] Ingestion Status: Clean (0 warnings)")
+    if not json_output:
+        print(f"\n========================================================")
+        print(f"  Project Memory — WhatsApp Chat Intelligence")
+        print(f"========================================================")
+        print(f"Reading chat file: {resolved_path}\n")
+        print(f"[+] Total Lines Ingested: {result.total_lines}")
+        print(f"[+] Total Messages Parsed: {len(result.messages)}")
+        print(f"[+] Active Participants ({len(result.participants)}): {', '.join(result.participants)}")
+        print(f"[+] Timeline: {result.date_range_start or 'N/A'} to {result.date_range_end or 'N/A'}")
+        print(f"[+] Media Placeholders Detected: {sum(1 for m in result.messages if m.is_media)}")
+        print(f"[+] Deleted Messages Detected: {sum(1 for m in result.messages if m.is_deleted)}")
+        print(f"[+] Edited Messages Detected: {sum(1 for m in result.messages if m.is_edited)}")
+        print(f"[+] Multiline Messages: {sum(1 for m in result.messages if m.line_start != m.line_end)}")
+        if result.warnings:
+            print(f"\n[!] Warnings ({len(result.warnings)}):")
+            for w in result.warnings[:5]:
+                print(f"    - {w}")
+        else:
+            print(f"[+] Ingestion Status: Clean (0 warnings)")
 
-    # Initialize isolated ephemeral workspace for State Extraction and Q&A
     tmp_dir = Path(tempfile.mkdtemp(prefix="pm_cli_"))
     try:
         settings.DATA_DIR = tmp_dir
@@ -120,19 +139,40 @@ def run_chat_cli(chat_path: Path, question: str | None = None, no_interactive: b
         settings.init_storage()
         init_db()
 
-        ws = WorkspaceService.create_workspace(WorkspaceCreate(name=f"CLI: {chat_path.name}"))
-        rep = IngestionService.ingest_file(ws.id, chat_path.name, chat_path.read_bytes(), "text/plain")
+        ws = WorkspaceService.create_workspace(WorkspaceCreate(name=f"CLI: {resolved_path.name}"))
+        rep = IngestionService.ingest_file(ws.id, resolved_path.name, resolved_path.read_bytes(), "text/plain")
         ExtractionService.run_incremental(ws.id, source_id=rep.source_id)
 
-        if not question:
-            _print_state_of_project(ws.id)
+        if show_state or (not question and not json_output):
+            if json_output:
+                tasks = [t.model_dump() for t in CanonicalRepository.list_tasks(ws.id)]
+                decisions = [d.model_dump() for d in CanonicalRepository.list_decisions(ws.id)]
+                unresolved = ExtractionService.get_unresolved_items(ws.id)
+                print(json.dumps({
+                    "chat_file": str(resolved_path),
+                    "participants": result.participants,
+                    "total_messages": len(result.messages),
+                    "decisions": decisions,
+                    "tasks": tasks,
+                    "unresolved": {
+                        "unassigned_tasks": [t.model_dump() for t in unresolved["unassigned_tasks"]],
+                        "unconfirmed_completions": [t.model_dump() for t in unresolved["unconfirmed_completions"]],
+                    }
+                }, indent=2, ensure_ascii=False))
+                if not question:
+                    return
+            else:
+                _print_state_of_project(ws.id)
 
         session = AssistantOrchestrator.create_session(ws.id, title="CLI Session")
 
         if question:
             ans = AssistantOrchestrator.ask(ws.id, AskRequest(question=question, session_id=session.id))
-            _print_answer(ans)
-        elif sys.stdin.isatty() and not no_interactive:
+            if json_output:
+                print(json.dumps(ans.model_dump(), indent=2, ensure_ascii=False))
+            else:
+                _print_answer(ans)
+        elif sys.stdin.isatty() and not no_interactive and not json_output:
             print("\nInteractive Q&A ready. Ask in English or Hinglish (type 'exit' to quit).")
             while True:
                 try:
@@ -169,6 +209,16 @@ def main():
         help="Ask a single question against the ingested chat and print grounded answer"
     )
     arg_parser.add_argument(
+        "--state",
+        action="store_true",
+        help="Print structured State of the Project report"
+    )
+    arg_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output machine-readable JSON (preserving evidence arrays)"
+    )
+    arg_parser.add_argument(
         "--no-interactive",
         action="store_true",
         help="Skip interactive prompt after ingestion"
@@ -194,7 +244,13 @@ def main():
     args = arg_parser.parse_args()
 
     if args.chat:
-        run_chat_cli(Path(args.chat), question=args.question, no_interactive=args.no_interactive)
+        run_chat_cli(
+            Path(args.chat),
+            question=args.question,
+            show_state=args.state,
+            json_output=args.json,
+            no_interactive=args.no_interactive,
+        )
     elif args.serve:
         run_server(args.host, args.port)
     else:

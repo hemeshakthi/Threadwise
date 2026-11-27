@@ -83,6 +83,30 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             assert "team_chat.txt" in modal_text
             assert "SURROUNDING CONVERSATION CONTEXT" in modal_text.upper()
             assert "L71" in modal_text
+            page.get_by_role("button", name="Close evidence viewer").click()
+
+            # 6. Verify Phase 7 tabs render real API-backed data without errors
+            page.get_by_role("button", name="Project Overview", exact=True).click()
+            ov_panel = page.get_by_test_id("overview-panel")
+            ov_panel.wait_for(timeout=8000)
+            ov_panel.get_by_text("Razorpay").first.wait_for(timeout=8000)
+
+            page.get_by_role("button", name="Tasks", exact=True).click()
+            tasks_panel = page.get_by_test_id("tasks-panel")
+            tasks_panel.wait_for(timeout=8000)
+            tasks_panel.get_by_text("History & Edit").first.wait_for(timeout=8000)
+            assert "Unassigned" in tasks_panel.inner_text()
+
+            page.get_by_role("button", name="Decisions", exact=True).click()
+            decisions_panel = page.get_by_test_id("decisions-panel")
+            decisions_panel.wait_for(timeout=8000)
+            decisions_panel.get_by_text("Razorpay").first.wait_for(timeout=8000)
+
+            page.get_by_role("button", name="Timeline", exact=True).click()
+            timeline_panel = page.get_by_test_id("timeline-panel")
+            timeline_panel.wait_for(timeout=8000)
+            timeline_panel.get_by_text("Showing 1 - 50 of").wait_for(timeout=8000)
+            assert "101 events" in timeline_panel.inner_text()
 
             browser.close()
     finally:

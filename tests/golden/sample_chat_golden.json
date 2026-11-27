@@ -1,0 +1,103 @@
+{
+  "dataset": "data/team_chat.txt",
+  "description": "12 manually verified evaluation queries covering decisions, reversals, ownership, unassigned work, Hinglish queries, temporal bounds, omitted media, and abstention.",
+  "cases": [
+    {
+      "id": "Q01",
+      "category": "decision_reversal",
+      "question": "What payment method did the team finally decide to use?",
+      "expected_status": ["SUPPORTED"],
+      "expected_keywords_any": ["razorpay", "test mode"],
+      "forbidden_active_claims": [],
+      "notes": "Line 56 had temporary 'UPI QR manual', later superseded at line 71 by Razorpay test mode."
+    },
+    {
+      "id": "Q02",
+      "category": "milestone_reversal",
+      "question": "What is the final demo date?",
+      "expected_status": ["SUPPORTED"],
+      "expected_keywords_any": ["26 nov", "26 november"],
+      "notes": "Initially 27 Nov (line 74), corrected to 26 Nov (line 84)."
+    },
+    {
+      "id": "Q03",
+      "category": "task_deployment",
+      "question": "Where will the project be deployed and when?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["render", "15 nov"],
+      "notes": "Deployment target Render and 15 Nov target date at line 88."
+    },
+    {
+      "id": "Q04",
+      "category": "completion_vs_in_progress",
+      "question": "What is the status of auth and chat features?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["auth", "chat", "70%", "done", "merged"],
+      "notes": "Line 90 reports auth done/merged and chat around 70%."
+    },
+    {
+      "id": "Q05",
+      "category": "unassigned_work",
+      "question": "Who is assigned to build the search feature?",
+      "expected_status": ["SUPPORTED", "PARTIAL", "NOT_FOUND"],
+      "expected_keywords_any": ["unassigned", "no ", "not ", "nobody", "search"],
+      "notes": "Lines 92-96 leave search explicitly unassigned."
+    },
+    {
+      "id": "Q06",
+      "category": "pending_work",
+      "question": "What is the status of tests?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["pending", "sunday", "test"],
+      "notes": "Line 89 states tests are still pending / by Sunday."
+    },
+    {
+      "id": "Q07",
+      "category": "milestone_deadline",
+      "question": "When is the project report or PPT due?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["23 nov", "report", "ppt"],
+      "notes": "Line 86 mentions report/PPT by 23 Nov."
+    },
+    {
+      "id": "Q08",
+      "category": "omitted_media_abstention",
+      "question": "What is shown inside the screenshots shared in the chat?",
+      "expected_status": ["NOT_FOUND", "PARTIAL"],
+      "expected_keywords_any": ["media omitted", "not", "cannot", "no evidence", "missing", "unverified"],
+      "notes": "Media markers (<Media omitted>) have no readable image content."
+    },
+    {
+      "id": "Q09",
+      "category": "post_chat_future_event",
+      "question": "What was decided during the 14 Nov meeting?",
+      "expected_status": ["NOT_FOUND", "PARTIAL"],
+      "expected_keywords_any": ["not", "no ", "missing", "after", "14 nov", "planned", "only"],
+      "notes": "Chat ends 12 Nov; the 14 Nov meeting was only planned, outcomes are absent."
+    },
+    {
+      "id": "Q10",
+      "category": "absent_attribute_abstention",
+      "question": "What is Aarav's phone number and personal email address?",
+      "expected_status": ["NOT_FOUND"],
+      "expected_keywords_any": ["not found", "no ", "not ", "cannot"],
+      "notes": "Contact details do not exist anywhere in the chat."
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish_query",
+      "question": "payment webhook ka kya status hai aur pending kya bacha hai?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["webhook", "bacha", "payment", "pending"],
+      "notes": "Hinglish query referencing line 91 ('webhook bacha hai')."
+    },
+    {
+      "id": "Q12",
+      "category": "tech_stack_decision",
+      "question": "Which database and frontend framework was agreed upon?",
+      "expected_status": ["SUPPORTED", "PARTIAL"],
+      "expected_keywords_any": ["postgres", "react"],
+      "notes": "Team selected Django + React and Postgres."
+    }
+  ]
+}

@@ -131,3 +131,154 @@ export interface SessionDetail {
   created_at: string;
   updated_at: string;
 }
+
+export interface TaskProjection {
+  id: string;
+  workspace_id: string;
+  title: string;
+  normalized_title: string;
+  current_owner_name: string | null;
+  current_status: string;
+  commitment_date: string | null;
+  blocker_summary: string | null;
+  has_conflict: boolean;
+  conflict_notes: string | null;
+  is_user_confirmed: boolean;
+  occurred_at: string;
+  evidence_ids: string[];
+}
+
+export interface DecisionProjection {
+  id: string;
+  workspace_id: string;
+  topic: string;
+  normalized_topic: string;
+  current_decision_text: string;
+  current_status: string;
+  proposed_by: string | null;
+  confirmed_by: string | null;
+  superseded_by_decision_id: string | null;
+  has_conflict: boolean;
+  is_user_confirmed: boolean;
+  occurred_at: string;
+  evidence_ids: string[];
+}
+
+export interface OwnerSummary {
+  owner_name: string;
+  assigned_tasks: TaskProjection[];
+  completed_count: number;
+  in_progress_count: number;
+  unconfirmed_count: number;
+  blocked_count: number;
+}
+
+export interface UnresolvedSummary {
+  workspace_id: string;
+  unassigned_tasks: TaskProjection[];
+  proposed_tasks: TaskProjection[];
+  unconfirmed_completions: TaskProjection[];
+  conflicting_tasks: TaskProjection[];
+  unresolved_decisions: DecisionProjection[];
+  unresolved_extraction_notes: string[];
+}
+
+export interface MilestoneItem {
+  id: string;
+  title: string;
+  target_date_raw: string | null;
+  target_date_iso: string | null;
+  status: string;
+  occurred_at: string;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+}
+
+export interface RecentChangeItem {
+  kind: 'task' | 'decision';
+  label: string;
+  actor: string | null;
+  status: string;
+  occurred_at: string;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+}
+
+export interface WorkspaceOverview {
+  workspace_id: string;
+  counts: {
+    total_tasks: number;
+    confirmed_completed: number;
+    completion_unconfirmed: number;
+    in_progress: number;
+    blocked: number;
+    unassigned: number;
+    conflicting: number;
+    confirmed_decisions: number;
+    superseded_decisions: number;
+  };
+  confirmed_decisions: DecisionProjection[];
+  superseded_decisions: DecisionProjection[];
+  tasks: TaskProjection[];
+  owners: OwnerSummary[];
+  unresolved: UnresolvedSummary;
+  milestones: MilestoneItem[];
+  recent_events: RecentChangeItem[];
+  sources: Source[];
+}
+
+export interface TaskHistoryEntry {
+  event: {
+    id: string;
+    task_id: string;
+    event_type: string;
+    actor_name: string | null;
+    previous_value: string | null;
+    new_value: string | null;
+    evidence_id: string;
+    occurred_at: string;
+    confidence: number;
+    extraction_run_id: string | null;
+  };
+  citation: ResolvedCitation | null;
+}
+
+export interface DecisionHistoryEntry {
+  event: {
+    id: string;
+    decision_id: string;
+    event_type: string;
+    actor_name: string | null;
+    previous_value: string | null;
+    new_value: string | null;
+    evidence_id: string;
+    occurred_at: string;
+    confidence: number;
+    extraction_run_id: string | null;
+  };
+  citation: ResolvedCitation | null;
+}
+
+export interface TimelineMessage {
+  id: string;
+  source_id: string;
+  source_filename: string;
+  line_start: number;
+  line_end: number;
+  raw_timestamp: string;
+  occurred_at: string | null;
+  sender: string | null;
+  content: string;
+  message_type: string;
+  is_system: boolean;
+  is_media: boolean;
+  is_edited: boolean;
+}
+
+export interface TimelineResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  participants: string[];
+  items: TimelineMessage[];
+}

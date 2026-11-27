@@ -6,6 +6,13 @@ import {
   AskResponse,
   SessionSummary,
   SessionDetail,
+  ResolvedCitation,
+  WorkspaceOverview,
+  TaskProjection,
+  TaskHistoryEntry,
+  DecisionProjection,
+  DecisionHistoryEntry,
+  TimelineResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -167,5 +174,141 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to submit feedback'));
+  },
+
+  // Intelligence, Overview, Tasks, Decisions, Timeline
+  async getOverview(workspaceId: string): Promise<WorkspaceOverview> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/overview`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load workspace overview'));
+    return res.json();
+  },
+
+  async triggerExtract(workspaceId: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/extract`, { method: 'POST' });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Extraction failed'));
+    return res.json();
+  },
+
+  async listTasks(
+    workspaceId: string,
+    params?: { status?: string; owner?: string; search?: string; limit?: number; offset?: number }
+  ): Promise<TaskProjection[]> {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.owner) q.set('owner', params.owner);
+    if (params?.search) q.set('search', params.search);
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    if (params?.offset !== undefined) q.set('offset', String(params.offset));
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/tasks${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load tasks'));
+    return res.json();
+  },
+
+  async getTaskHistory(
+    workspaceId: string,
+    taskId: string
+  ): Promise<{ task: TaskProjection; history: TaskHistoryEntry[] }> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/tasks/${taskId}/history`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load task history'));
+    return res.json();
+  },
+
+  async correctTask(
+    workspaceId: string,
+    taskId: string,
+    payload: {
+      owner_name?: string | null;
+      status_value: string;
+      commitment_date?: string | null;
+      reason: string;
+      evidence_id: string;
+      actor?: string;
+    }
+  ): Promise<TaskProjection> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/tasks/${taskId}/correct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to correct task'));
+    return res.json();
+  },
+
+  async listDecisions(
+    workspaceId: string,
+    params?: { status?: string; topic?: string; search?: string; limit?: number; offset?: number }
+  ): Promise<DecisionProjection[]> {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.topic) q.set('topic', params.topic);
+    if (params?.search) q.set('search', params.search);
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    if (params?.offset !== undefined) q.set('offset', String(params.offset));
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/decisions${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load decisions'));
+    return res.json();
+  },
+
+  async getDecisionHistory(
+    workspaceId: string,
+    decisionId: string
+  ): Promise<{ decision: DecisionProjection; history: DecisionHistoryEntry[] }> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/decisions/${decisionId}/history`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load decision history'));
+    return res.json();
+  },
+
+  async correctDecision(
+    workspaceId: string,
+    decisionId: string,
+    payload: {
+      decision_text: string;
+      status_value: string;
+      reason: string;
+      evidence_id: string;
+      actor?: string;
+    }
+  ): Promise<DecisionProjection> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/decisions/${decisionId}/correct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to correct decision'));
+    return res.json();
+  },
+
+  async getTimeline(
+    workspaceId: string,
+    params?: {
+      start_date?: string;
+      end_date?: string;
+      sender?: string;
+      source_id?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<TimelineResponse> {
+    const q = new URLSearchParams();
+    if (params?.start_date) q.set('start_date', params.start_date);
+    if (params?.end_date) q.set('end_date', params.end_date);
+    if (params?.sender) q.set('sender', params.sender);
+    if (params?.source_id) q.set('source_id', params.source_id);
+    if (params?.search) q.set('search', params.search);
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    if (params?.offset !== undefined) q.set('offset', String(params.offset));
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/timeline${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load timeline'));
+    return res.json();
+  },
+
+  async resolveEvidence(workspaceId: string, evidenceId: string): Promise<ResolvedCitation> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/evidence/${evidenceId}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load evidence citation'));
+    return res.json();
   },
 };
