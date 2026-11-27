@@ -347,7 +347,7 @@ class ExecutionService:
         if text.strip().endswith("?") and "report" not in low and "demo" not in low and "release" not in low:
             return False
 
-        # Find all date phrases in clauses (handles "Demo day 4 Dec so report 1 Dec", "Demo day 26 Nov, 27 nahi")
+        # Find all date phrases in clauses (handles multi-date statements and Hinglish date corrections)
         clauses = re.split(r"(?:[.;\n]+|\bso\b|\band\b(?=\s+(?:report|demo|release|launch|deploy)))", text, flags=re.IGNORECASE)
         extracted_any = False
         prev_kw_clause: str | None = None

@@ -64,6 +64,19 @@ class QueryParser:
         lower = text.lower()
         month_names_regex = "|".join(sorted(MONTH_MAP.keys(), key=len, reverse=True))
 
+        # 0. Explicit ISO range: "between 2026-10-01 and 2026-10-15" or "2026-10-01 to 2026-10-15"
+        iso_range = re.search(r"\b(20\d{2}-\d{2}-\d{2})\s+(?:and|to|-)\s+(20\d{2}-\d{2}-\d{2})\b", lower)
+        if iso_range:
+            d1_s, d2_s = iso_range.groups()
+            try:
+                s_iso = f"{d1_s}T00:00:00"
+                e_iso = f"{d2_s}T23:59:59"
+                datetime.fromisoformat(s_iso)
+                datetime.fromisoformat(e_iso)
+                return DateRangeFilter(start_iso=s_iso, end_iso=e_iso, raw_expression=iso_range.group(0))
+            except ValueError:
+                pass
+
         # 1. Explicit range: "between 20 October and 10 November" or "20 Oct to 10 Nov"
         range_pat = re.compile(
             rf"(?:between\s+)?(\d{{1,2}})\s+({month_names_regex})(?:\s+(\d{{4}}))?\s+(?:and|to|-)\s+(\d{{1,2}})\s+({month_names_regex})(?:\s+(\d{{4}}))?",

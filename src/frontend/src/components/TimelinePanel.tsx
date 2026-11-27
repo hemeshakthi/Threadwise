@@ -223,7 +223,7 @@ export const TimelinePanel: React.FC<Props> = ({ workspaceId, sources }) => {
                   type="text"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
-                  placeholder="Topic (e.g. Razorpay, search)..."
+                  placeholder="Topic (e.g. payments, auth)..."
                   className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 placeholder-slate-500"
                 />
                 <div className="relative">

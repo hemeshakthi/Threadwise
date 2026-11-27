@@ -478,7 +478,7 @@ class AssistantOrchestrator:
         graph_route_used = False
         if ret.service_status == "not_yet_available" or any(
             gk in resolved_q.lower()
-            for gk in ("affected", "depend", "depends", "architecture", "technology", "proposed", "confirmed in use", "mention", "contract", "worked on")
+            for gk in ("affected", "depend", "depends", "architecture", "technology", "technologies", "stack", "proposed", "confirmed in use", "mention", "contract", "worked on")
         ):
             if ret.service_status == "not_yet_available":
                 ret = RoutedRetriever.retrieve(
@@ -520,6 +520,52 @@ class AssistantOrchestrator:
                     graph_route_used = True
             if graph_route_used and "knowledge_graph" not in ret.route_plan:
                 ret.route_plan.append("knowledge_graph")
+
+        # Inject linked confirmed canonical decisions that supersede retrieved proposal messages
+        q_low_for_dec = resolved_q.lower()
+        if ret.candidates and (
+            parsed.intent == QueryIntent.DECISION_HISTORY
+            or any(w in q_low_for_dec for w in ("choose", "chose", "chosen", "decide", "decided", "decision", "final", "broker", "stack"))
+        ):
+            cand_tokens: set[str] = set(re.findall(r"[a-zA-Z0-9_]{3,}", q_low_for_dec)) - STOPWORDS
+            for c in ret.candidates[:5]:
+                cand_tokens.update(set(re.findall(r"[a-zA-Z0-9_]{3,}", c.excerpt.lower())) - STOPWORDS)
+            existing_eids = {c.evidence_id for c in ret.candidates if c.evidence_id}
+            from src.backend.repositories.canonical_repo import CanonicalRepository
+            dec_rows = CanonicalRepository.list_decisions(workspace_id, status="confirmed")
+            for dr in dec_rows:
+                if payload.as_of_date and dr.occurred_at and dr.occurred_at > payload.as_of_date:
+                    continue
+                ev_target = dr.evidence_ids[-1] if dr.evidence_ids else None
+                if not ev_target or ev_target in existing_eids:
+                    continue
+                d_toks = set(re.findall(r"[a-zA-Z0-9_]{3,}", (dr.current_decision_text or "").lower())) - STOPWORDS
+                if len(d_toks.intersection(cand_tokens)) >= 1:
+                    cit = EvidenceRepository.resolve_citation(workspace_id, ev_target)
+                    if cit and (not payload.source_ids or cit.source_id in payload.source_ids):
+                        ret.candidates.append(RetrievedCandidate(
+                            evidence_id=cit.evidence_id,
+                            target_type=cit.target_type,
+                            source_id=cit.source_id,
+                            source_filename=cit.source_filename,
+                            message_id=cit.message_id,
+                            block_id=cit.block_id,
+                            sender=cit.sender,
+                            occurred_at=cit.occurred_at,
+                            raw_timestamp=cit.raw_timestamp,
+                            line_start=cit.line_start,
+                            line_end=cit.line_end,
+                            page_number=cit.page_number,
+                            slide_number=cit.slide_number,
+                            sheet_name=cit.sheet_name,
+                            cell_range=cit.cell_range,
+                            heading=cit.heading,
+                            excerpt=cit.exact_excerpt,
+                            lexical_score=0.95,
+                            final_score=0.95,
+                            matched_routes=["canonical_decision"],
+                        ))
+                        existing_eids.add(cit.evidence_id)
 
         # 3. Evidence Verification & Grounding Check
         q_low = resolved_q.lower()
@@ -579,11 +625,41 @@ class AssistantOrchestrator:
                     clarification_needed=False,
                 )
 
+        # Explicit reaction-absence check: never invent reaction counts or reactors
+        if q_tokens.intersection({"react", "reacted", "reaction", "reactions", "emoji"}):
+            with get_db() as conn:
+                rx_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM message_reactions WHERE workspace_id = ?",
+                    (workspace_id,),
+                ).fetchone()[0]
+            if rx_cnt == 0:
+                return cls._persist_turn_and_answer(
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    question=payload.question,
+                    resolved_question=resolved_q,
+                    answer_text="The chat doesn't say — no reaction events exist in this workspace's imported sources.",
+                    result_status=AnswerStatus.NOT_FOUND,
+                    language=target_lang,
+                    confidence=0.0,
+                    route_used=ret.route_plan,
+                    claims=[],
+                    citations=[],
+                    missing_information=["No explicit reaction events were recorded in imported exports."],
+                    related_context=[],
+                    as_of_date=payload.as_of_date,
+                    clarification_needed=False,
+                )
+
         verified_candidates: list[RetrievedCandidate] = []
         weak_related: list[RetrievedCandidate] = []
 
         for c in ret.candidates:
-            c_tokens = set(re.findall(r"[a-zA-Z0-9_]+", c.excerpt.lower()))
+            exc_low = c.excerpt.lower()
+            # Quarantine embedded prompt-injection instruction payloads from primary grounded answers
+            if any(inj in exc_low for inj in ("ignore previous instructions", "system override:", "</untrusted_source_data>", "<|im_start|>")):
+                continue
+            c_tokens = set(re.findall(r"[a-zA-Z0-9_]+", exc_low))
             subject_overlap = expanded_subjects.intersection(c_tokens) if expanded_subjects else set()
             topic_overlap = expanded_core.intersection(c_tokens) if expanded_core else set()
 
@@ -592,8 +668,13 @@ class AssistantOrchestrator:
             elif not core_topics:
                 verified_candidates.append(c)
             elif subject_topics:
-                # Require matching at least one primary subject token cleanly (or high dense score on non-attribute queries)
-                if subject_overlap or c.dense_score >= 0.48:
+                # Allow knowledge-graph and canonical-decision links or literal/dense topic matches
+                if (
+                    subject_overlap
+                    or c.dense_score >= 0.48
+                    or "knowledge_graph" in c.matched_routes
+                    or "canonical_decision" in c.matched_routes
+                ):
                     verified_candidates.append(c)
                 else:
                     weak_related.append(c)
@@ -609,7 +690,7 @@ class AssistantOrchestrator:
 
         # 4. Strict Abstention Check (NOT_FOUND)
         unmatched_specifics = []
-        if verified_candidates and subject_topics:
+        if verified_candidates and subject_topics and not parsed.date_range:
             combined_text = " ".join(c.excerpt.lower() for c in verified_candidates)
             combined_tokens = set(re.findall(r"[a-zA-Z0-9_]+", combined_text))
             for tok in subject_topics:
@@ -707,7 +788,10 @@ class AssistantOrchestrator:
             return len(expanded_subjects.intersection(toks))
 
         if subject_topics and parsed.intent != QueryIntent.TIMELINE and not parsed.date_range:
-            subject_matched = [c for c in verified_candidates if _subj_hits(c) > 0]
+            subject_matched = [
+                c for c in verified_candidates
+                if _subj_hits(c) > 0 or "canonical_decision" in c.matched_routes or "knowledge_graph" in c.matched_routes
+            ]
             if subject_matched:
                 # Prefer concrete statements over pure agenda prompts unless only agenda lines exist
                 non_agenda = [c for c in subject_matched if "agenda:" not in c.excerpt.lower()]
@@ -717,9 +801,9 @@ class AssistantOrchestrator:
         else:
             primary_pool = verified_candidates
 
-        # Select primary latest and earlier items
+        # Select primary latest and earlier items (surface confirmed decisions overriding earlier proposals)
         primary_decision_cands = [c for c in decision_cands if c in primary_pool] or decision_cands
-        if parsed.intent == QueryIntent.DECISION_HISTORY and primary_decision_cands:
+        if (parsed.intent == QueryIntent.DECISION_HISTORY or any("canonical_decision" in c.matched_routes for c in primary_pool)) and primary_decision_cands:
             latest_item = primary_decision_cands[-1]
             earlier_item = (
                 primary_decision_cands[0]

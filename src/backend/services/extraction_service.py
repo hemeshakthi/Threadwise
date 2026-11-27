@@ -564,10 +564,17 @@ class ExtractionService:
                         for kw_set in CATEGORY_KEYWORDS.values()
                     )
                     is_dec_confirmed = (
-                        any(dc in msg_low for dc in ["final decision", "final.", "decided.", "decided,", "agreed.", "done. postgres", "26 nov final", "27 nov", "typo tha", "instead."])
+                        any(dc in msg_low for dc in ["final decision", "final.", "decided.", "decided,", "agreed.", "done.", "typo tha", "instead."])
                         or (re.search(r"\bfinal\b", msg_low) and has_concrete_topic)
+                        or bool(
+                            re.search(r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b", msg_low)
+                            and any(k in msg_low for k in ["final", "confirmed", "mail aaya", "approved"])
+                        )
                     )
-                    is_dec_reversal = any(dr in msg_low for dr in ["scrap", "drop", "dropped", "typo", "no razorpay", "27 nahi", "instead"])
+                    is_dec_reversal = (
+                        any(dr in msg_low for dr in ["scrap", "drop", "dropped", "typo", "instead"])
+                        or bool(re.search(r"\b\d{1,2}\s+nahi\b|\bno\s+(?:gateway|provider|[a-z]+)\b", msg_low))
+                    )
                     is_dec_proposal = any(dp in msg_low for dp in ["i say ", "use karte hain", "suggest", "rakhte hain"]) and not is_dec_confirmed
 
                     if is_dec_confirmed or is_dec_reversal:

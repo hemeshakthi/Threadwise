@@ -218,7 +218,7 @@ class LexicalRetriever:
                             matched_routes=["lexical_fts5"]
                         ))
 
-            elif parsed_query.date_range or parsed_query.senders:
+            if (parsed_query.date_range or parsed_query.senders) and not candidates:
                 # Pure chronological / sender filter scan (e.g. "What happened in November?")
                 cursor.execute(
                     f"""

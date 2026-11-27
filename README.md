@@ -1,77 +1,113 @@
-# Take-Home Task: Make Sense of the Team Chat
+# Project Memory — Team Intelligence Platform
 
-
----
-
-## The problem
-
-A college project team has a WhatsApp group. For five weeks they argued, changed their minds, gave each other tasks, missed deadlines, made decisions, reversed them, and joked around.
-
-Nobody on the team can say what the **current** state of their project is. Not who owns what, not what was decided, not even when the deadline is.
-
-**Your job: build a system that reads the chat and answers questions about it.**
-
-The chat is in `data/team_chat.txt`. It's a real-format WhatsApp export, in a mix of English and Hinglish. **Read it yourself before you design anything.** All of it. It's short.
-
-Someone should be able to ask things like:
-
-- "What's the current status of X?"
-- "Who is responsible for Y, and did they finish?"
-- "What did we decide about Z, and has that changed?"
-- "Is there anything nobody is working on?"
-
-and get a correct, trustworthy answer.
-
-### What your system must do
-
-1. **Run on any chat file in this format, not just ours.** We will run it on a different chat during your interview. Hardcoding facts from this chat will fail. Give us one command, for example `python run.py --chat path/to/chat.txt`. A web app, notebook or CLI is all fine. We care that it runs.
-2. **Answer questions in English or Hinglish, and show its evidence.** Each answer should point back to the message(s) it is based on (timestamp, sender, or line).
-3. **Say "the chat doesn't say" when it doesn't.** A confident wrong answer is worse than no answer.
-4. **Produce a "state of the project" view.** It should list current decisions, who owns what, and what is still open or unassigned. The format is up to you.
-
-That's the whole spec. We have deliberately not told you how to do it. Figuring that out is the task.
-
-
-
-## How to work
-
-### Step 0: Decompose before you code
-
-Copy `docs/DECOMPOSITION.md` and fill it in **before writing any code**. Commit it on its own, first, so the git history shows the order.
-
-This is the most important document in your submission. Spend real time on it.
-
-### Step 1: Build in small slices
-
-Get the smallest end-to-end version working first (chat in, one answer out), then improve it. Commit often. 
-
-### Step 2: Test yourself honestly
-
-Write **at least 10 questions** about this chat, with the correct answers worked out by you, by hand. Run your system on them and score it. Don't hide the failures. We trust a candidate who finds their own bugs more than one who claims everything works.
-
-### Step 3: Wrap up
-
-- Fill in `docs/FINAL_NOTES.md`.
-- Upload to a Repo
+**Project Memory** is an offline-capable, evidence-first project intelligence application that turns messy WhatsApp exports (English & Hinglish) and project documents into a verified workspace memory with strict citations, task/decision change history, timeline time-travel, knowledge graph exploration, dependency/milestone tracking, risk detection, and exportable reports.
 
 ---
 
-## Rules and practical notes
+## Architecture Overview
 
+```mermaid
+flowchart TD
+    A[WhatsApp .txt/.zip + PDF/DOCX/PPTX/XLSX/CSV/MD/JSON] --> B[Upload Security & Zip-Bomb Validator]
+    B --> C[Immutable Versioned Storage + Line/Page Provenance]
+    C --> D[(SQLite WAL + FTS5 + Subword Vector Index)]
+    D --> E[Tasks, Decisions, Knowledge Graph, Dependencies, Risks]
+    F[Universal Chat / CLI / Quick Actions] --> G[Central ActionRegistry + Hybrid Retrieval]
+    D --> G
+    G --> H[Grounding Gate: SUPPORTED / PARTIAL / NOT_FOUND]
+    H --> I[React Web UI & Exportable Reports MD/PDF/CSV]
+```
 
-- **No secrets in the repo.** Keep API keys in a `.env` file (already git-ignored) and tell us what we need to set.
-- **Do your own work.** Don't share this task or your solution publicly before deadline / submission date .
+See [docs/architecture/README.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/architecture/README.md), [docs/FEATURE_WIRING_MATRIX.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/FEATURE_WIRING_MATRIX.md), and [docs/api/openapi.json](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/api/openapi.json).
 
 ---
 
-## Submission checklist
+## Supported Sources & Actual Limitations
 
-- [ ] Public GitHub repo (fork or copy of this one) with a commit history that shows your process
-- [ ] `docs/DECOMPOSITION.md`, committed before any code
-- [ ] A working command to run the system on any chat file
-- [ ] Your own test questions and results, in `docs/FINAL_NOTES.md`
-- [ ] `docs/FINAL_NOTES.md` complete, with the video link
-- [ ] The repo link, submitted via the form before the deadline
+| Source Category | Formats Supported | Actual Provenance & Limitations |
+|---|---|---|
+| **WhatsApp Exports** | `.txt`, `.zip` (single `.txt` extracted safely) | Preserves line ranges (`line_start`–`line_end`), sender, raw & parsed timestamps, edits/deletes, `<Media omitted>` flags. Visual media inside `<Media omitted>` is never fabricated. Ambiguous `DD/MM` vs `MM/DD` dates emit explicit warnings. |
+| **Structured Documents** | `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.csv`, `.md`, `.json`, `.txt` | Preserves PDF page/paragraph (max 500 pages), DOCX heading/paragraph, PPTX slide/notes, XLSX sheet/cell range (max 50k rows). Scanned image-only PDFs warn about non-extractable text. |
+| **Images** | `.png`, `.jpg`, `.jpeg`, `.webp` | Validated cleanly via PIL + magic-byte checks. OCR/Vision runs **only** when a real local engine (`pytesseract` + `tesseract` binary or `rapidocr_onnxruntime`) or `GEMINI_API_KEY` is configured; otherwise stored safely as `not_yet_interpreted` (unsearchable). |
+| **Audio / Video** | `.mp3`, `.wav`, `.m4a`, `.ogg`, `.mp4`, `.webm` | Transcription runs **only** when `faster_whisper`, `whisper`, or `OPENAI_API_KEY` is configured; otherwise stored cleanly as `transcription_unavailable`. |
 
+---
 
-Good luck. We're looking forward to seeing how you think.
+## Installation & Environment Setup
+
+Runs 100% locally in deterministic grounded mode with **zero API keys required**.
+
+```bash
+# 1. Create and activate a virtual environment
+python -m venv .venv
+# Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source .venv/bin/activate
+
+# 2. Install backend dependencies
+pip install -r requirements.txt
+
+# 3. Optional: copy .env.example to .env to customize storage, rate limits, or optional API keys
+cp .env.example .env
+
+# 4. Build the React frontend bundle (pre-built under src/frontend/dist; rebuild if modifying UI)
+npm install --prefix src/frontend
+npm run build --prefix src/frontend
+```
+
+---
+
+## Running the System
+
+### 1. Required Portable CLI (works on any WhatsApp chat export from any directory)
+```bash
+python run.py --chat data/team_chat.txt
+```
+
+Ask a one-off question, print State of the Project, or emit structured JSON with citations:
+```bash
+python run.py --chat data/team_chat.txt --state --question "What is the latest payment decision?" --json --no-interactive
+```
+
+Run built-in live system/provider/index diagnostics:
+```bash
+python run.py --diagnostics --json
+```
+
+**Sample CLI Output:**
+```text
+[SUPPORTED] (Language: en, Confidence: 0.9)
+------------------------------------------------------------
+Confirmed final decision: ...
+
+Evidence:
+  - [02/11/26, 2:14 PM | Aarav | Line 52] haan. Razorpay test mode final. QR wala scrap.
+------------------------------------------------------------
+```
+
+### 2. Full Web Application + REST API Server
+```bash
+python run.py --serve --host 127.0.0.1 --port 8000
+```
+Then open `http://127.0.0.1:8000` in your browser. Live OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
+
+**Workspace Tabs:** `Overview`, `AI Assistant` (with 9 central Quick Actions), `Source Ingestion & Messages`, `Tasks & Ownership`, `Decisions & History`, `Timeline & Time Travel`, `Graph & Architecture`, `Dependencies & Milestones`, `Workflows & Drafts`, `Briefings & Reports`, plus header `Diagnostics`.
+
+---
+
+## Data, Security & Privacy Behavior
+
+- **Workspace Isolation & Local Auth Scope:** Workspaces isolate SQLite records, FTS5 indexes, dense vectors, exports, and files (`data/storage/workspaces/<id>/`) per workspace. In default `local_single_user` mode, workspace IDs enforce logical scoping (not multi-user auth). Setting `APP_AUTH_TOKEN` enables `Authorization: Bearer <token>` enforcement on `/api/workspaces*`.
+- **Upload & Archive Hardening:** Rejects executable binaries (`MZ`, `ELF`, Mach-O), MIME/signature mismatches, path traversal, zip bombs (`>100x` ratio / `>200 MB` uncompressed), and oversize uploads (`413`).
+- **Prompt Injection & Secret Redaction:** Wraps retrieved evidence in `<UNTRUSTED_SOURCE_DATA>` fences, quarantines embedded prompt-injection instruction lines from grounded answers, never puts provider keys in URLs or frontend code, and scrubs tokens/private text from structured logs.
+- **Deletion:** Deleting a source or workspace cascades across SQLite tables/FTS5/embeddings, purges files from disk, and bumps `workspace_cache_state.data_version` immediately. See [docs/SECURITY_AND_RETENTION.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/SECURITY_AND_RETENTION.md).
+
+---
+
+## Troubleshooting
+
+- **Frontend shows stale UI or 404 on `/`**: Rebuild the static bundle with `npm run build --prefix src/frontend`, then restart `python run.py --serve`.
+- **Image OCR or Audio transcription skipped**: Expected when no local engine (`tesseract` / `rapidocr` / `faster_whisper`) or API key is configured. Check live status via `python run.py --diagnostics` or the header `Diagnostics` tab.
+- **Port 8000 already in use**: Launch with `python run.py --serve --port 8010`.
+- **SQLite locked under parallel runs**: WAL mode and a `30s` busy timeout are enabled automatically in `src/backend/database.py`.

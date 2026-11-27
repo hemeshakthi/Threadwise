@@ -989,7 +989,7 @@ class GraphService:
                 overlap += 2
             if ("document" in low or "documents" in low or "contract" in low) and r["predicate"] in ("documented_by", "mentioned_in"):
                 overlap += 2
-            if ("proposed" in low or "confirmed" in low or "technology" in low) and (r["subj_type"] == "Technology" or r["obj_type"] == "Technology"):
+            if any(k in low for k in ("proposed", "confirmed", "technology", "technologies", "tech", "stack", "use", "uses")) and (r["subj_type"] == "Technology" or r["obj_type"] == "Technology"):
                 overlap += 2
             if overlap >= 2 and r["evidence_id"]:
                 scored.append((overlap, r["evidence_id"]))

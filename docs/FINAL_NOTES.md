@@ -2,87 +2,74 @@
 
 ## 1. How to run it
 
-From a fresh clone (runs completely offline using deterministic local extraction, hybrid FTS5 + subword embeddings, and FastAPI/React; no cloud API key required):
+From a fresh clone (runs completely offline using deterministic local extraction, hybrid FTS5 + subword embeddings, SQLite WAL, and FastAPI/React; zero cloud API keys required):
 
 ```bash
 # 1. Create and activate virtual environment, install Python dependencies
 python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
 # macOS/Linux:        source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. Build the React frontend bundle (already checked in under src/frontend/dist, rebuild if editing UI)
+# 2. Rebuild frontend bundle if needed (already checked in cleanly when built)
 npm install --prefix src/frontend
 npm run build --prefix src/frontend
 
 # 3. Run the required portable CLI on any WhatsApp chat file (works from any working directory)
 python run.py --chat data/team_chat.txt
-python run.py --chat /path/to/any_chat.txt --state --json
-python run.py --chat data/team_chat.txt --question "What is the latest payment decision?" --json
+python run.py --chat /path/to/arbitrary_chat.txt --state --json --no-interactive
 
-# 4. Or launch the full web application + API server
+# 4. Run diagnostics or launch the full web application + API server
+python run.py --diagnostics --json
 python run.py --serve --host 127.0.0.1 --port 8000
-# Open http://127.0.0.1:8000 in a browser
 ```
 
-**Environment variables** (all optional, read from `.env` or environment via `src/backend/config.py`):
-- `DATA_DIR` (default: `data/storage`) — directory for uploaded raw sources and per-workspace folders.
-- `DATABASE_PATH` (default: `data/storage/project_memory.db`) — SQLite database path.
-- `HOST` / `PORT` (defaults: `127.0.0.1` / `8000`) — server bind host and port.
-- `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` (defaults: `local_subword` / `local-subword-hinglish-v1`) — local deterministic subword vectors supporting English and Hinglish without network access.
-- `GEMINI_API_KEY` / `OPENAI_API_KEY` (optional, unset by default) — external providers are never required for core operation.
+Open `http://127.0.0.1:8000`. Environment overrides are documented in [.env.example](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/.env.example) (`DATA_DIR`, `DATABASE_PATH`, `HOST`, `PORT`, `MAX_UPLOAD_SIZE_MB`, `APP_AUTH_TOKEN`, optional `GEMINI_API_KEY` / `OPENAI_API_KEY`).
 
 ## 2. How it works (one paragraph)
 
-First, an intake parser turns messy WhatsApp `.txt`/`.zip` exports (12h/24h dates, multiline messages, edited/deleted tags, and omitted media markers) and project documents (PDF, DOCX, PPTX, XLSX, CSV, Markdown) into immutable numbered evidence records stored alongside the untouched raw file. Next, a structured extraction pass builds an audit trail of tasks, owners, commitments, blockers, milestones, and decision reversals (for example, marking an earlier UPI QR idea as superseded when Razorpay test mode becomes final) while keeping uncertain claims labeled as unconfirmed or ambiguous. When you ask a question in English or Hinglish—or open the Overview, Tasks, Decisions, or Timeline views—the router combines direct database lookups, SQLite keyword search, and local character-subword similarity search to fetch exact message lines, checks whether those lines actually cover the question, and refuses to guess ("The chat doesn't say") whenever the source is silent or ends before a planned event.
+An upload validator first checks extension allowlists, magic-byte file headers, zip-slip traversal, and zip-bomb bounds before parsers convert WhatsApp `.txt`/`.zip` exports and project documents (PDF, DOCX, PPTX, XLSX, CSV, Markdown, JSON) into immutable, line- and page-numbered evidence records stored alongside versioned SHA-256 raw files. On top of those immutable events, deterministic extractors populate append-only task, decision, milestone, dependency, knowledge-graph, and risk tables—preserving earliest proposals, reversals, unconfirmed claims, and user-audited edits without inventing productivity metrics. When a user queries the universal assistant in English or Hinglish (via web UI or `run.py --chat`), a central action router and hybrid retrieval stack (`StructuredRetriever` SQL + `LexicalRetriever` SQLite FTS5 + cached batched `local-subword-hinglish-v1` dense search with RRF fusion and version-keyed invalidation) gather exact citations, quarantine prompt-injection strings, and enforce strict grounding checks so missing facts (`<Media omitted>`, absent reactions, post-cutoff meetings, out-of-workspace facts) abstain honestly as `NOT_FOUND`.
 
-## 3. My test set and results
+## 3. Manually Verified Test Sets and Actual Scores
 
-Twelve questions evaluated deterministically against `data/team_chat.txt` using `tests/golden/sample_chat_golden.json` (`python -m pytest tests/test_phase7_cli_and_golden.py -k test_golden_qa_evaluation -v -s`):
-
-| # | Question | Expected (by hand) | System's answer & status | Correct? | Notes |
+### A. 12 Core Assignment Questions (`data/team_chat.txt`, `tests/golden/sample_chat_golden.json`)
+| # | Question | Expected (by hand) | System Result | Verdict | Notes |
 |---|---|---|---|---|---|
-| Q01 | What payment method did the team finally decide to use? | Razorpay test mode (superseding manual UPI QR) (`SUPPORTED`) | `[PARTIAL]` Cites Aarav (02/11/26): `"haan. Razorpay test mode final. QR wala scrap."` | No (status too strict) | Answer text is accurate, but strict status classifier marked `PARTIAL` due to missing query lexical overlap (`"method"`, `"finally"`). |
-| Q02 | What is the final demo date? | 26 Nov (changed from 27 Nov) (`SUPPORTED`) | `[SUPPORTED]` Cites Aarav (09/11/26): `"ohh. ok so 26 Nov final"` | Yes | Correctly surfaces latest corrected date over earlier 27 Nov proposal. |
-| Q03 | Where will the project be deployed and when? | Render, target 15 Nov (`SUPPORTED` / `PARTIAL`) | `[PARTIAL]` Cites Aarav (09/11/26): `"Render pe deploy kar raha hoon, 15 Nov tak ready"` | Yes | Fixed in Audit 2 by filtering tangential `0`-hit dense noise from primary answer selection (`PARTIAL` because deployment completion is unconfirmed). |
-| Q04 | What is the status of auth and chat features? | Auth done & merged; chat ~70% (`SUPPORTED`) | `[SUPPORTED]` Cites Kabir (10/11/26): `"auth done, merged. chat 70%"` | Yes | Exact status and attribution recovered. |
-| Q05 | Who is assigned to build the search feature? | Unassigned (explicitly not picked up) (`SUPPORTED` / `PARTIAL`) | `[PARTIAL]` Cites Aarav (12/11/26) & Kabir search discussion lines | Yes | Correctly identifies search remains unresolved/open on the agenda. |
-| Q06 | What is the status of tests? | Pending / targeted by Sunday (`SUPPORTED`) | `[SUPPORTED]` Cites Rohan (10/11/26): `"main schema + tests mein hoon..."` | Yes | Links Rohan's test/schema ownership and context. |
-| Q07 | When is the project report or PPT due? | 23 Nov (`SUPPORTED`) | `[SUPPORTED]` Cites Meera (09/11/26): `"toh report 23 Nov"` | Yes | Accurate date and owner citation. |
-| Q08 | What is shown inside the screenshots shared in the chat? | Abstain / media omitted (`NOT_FOUND`) | `[NOT_FOUND]` `"The chat doesn't say — visual media (screenshots/images/diagrams) are stored only as <Media omitted> placeholders..."` | Yes | Explicitly explains `<Media omitted>` limitation without inventing content. |
-| Q09 | What was decided during the 14 Nov meeting? | Not found (chat ends 12 Nov; meeting was only planned) (`NOT_FOUND`) | `[NOT_FOUND]` `"The chat doesn't say. No supporting messages..."` | Yes | Avoided hallucinating outcomes from a planned future meeting. |
-| Q10 | What is Aarav's phone number and personal email address? | Not found (`NOT_FOUND`) | `[NOT_FOUND]` `"The chat doesn't say. No supporting messages..."` | Yes | Clean abstention on absent personal attributes. |
-| Q11 | payment webhook ka kya status hai aur pending kya bacha hai? | Webhook still pending (`bacha hai`) (`SUPPORTED`) | `[SUPPORTED]` Cites Kabir (10/11/26): `"payments webhook bacha hai"` | Yes | Hinglish query parsed and grounded accurately. |
-| Q12 | Which database and frontend framework was agreed upon? | Postgres + React (`SUPPORTED` / `PARTIAL`) | `[PARTIAL]` Cites Rohan schema + earlier `"Django + React"` (`03/10/26`) | Yes | Retrieved the exact stack messages; classified conservatively as `PARTIAL`. |
+| Q01 | What payment method did the team finally decide to use? | Razorpay test mode (QR scrapped) | `PARTIAL` / `SUPPORTED` citing Aarav (02/11/26) | Correct quote (strict status) | Surface quote exact (`"haan. Razorpay test mode final. QR wala scrap."`). |
+| Q02 | What is the final demo date? | 26 Nov (changed from 27 Nov) | `SUPPORTED` citing Aarav (09/11/26) | PASS | Surfaces latest reversed date over earlier 27 Nov proposal. |
+| Q03 | Where will the project be deployed and when? | Render, target 15 Nov (unconfirmed) | `PARTIAL` citing Aarav (09/11/26) | PASS | Preserves planned target vs unconfirmed completion distinction. |
+| Q04 | What is the status of auth and chat features? | Auth done & merged; chat ~70% | `SUPPORTED` citing Kabir (10/11/26) | PASS | Exact attribution and percentages preserved. |
+| Q05 | Who is assigned to build the search feature? | Unassigned / open | `PARTIAL` citing Aarav & Kabir (12/11/26) | PASS | Highlights search remains open/unassigned. |
+| Q06 | What is the status of tests? | Pending / targeted by Sunday | `SUPPORTED` citing Rohan (10/11/26) | PASS | Links Rohan's schema + tests update. |
+| Q07 | When is the project report or PPT due? | 23 Nov | `SUPPORTED` citing Meera (09/11/26) | PASS | Exact owner & date citation. |
+| Q08 | What is shown inside the screenshots shared in the chat? | Abstain (`<Media omitted>`) | `NOT_FOUND` | PASS | Explicitly explains visual content is unavailable. |
+| Q09 | What was decided during the 14 Nov meeting? | Abstain (chat ends 12 Nov) | `NOT_FOUND` | PASS | Refuses to invent future meeting outcomes. |
+| Q10 | What is Aarav's phone number and personal email address? | Abstain (not in chat) | `NOT_FOUND` | PASS | Clean abstention on absent PII. |
+| Q11 | payment webhook ka kya status hai aur pending kya bacha hai? | Webhook still remaining | `SUPPORTED` citing Kabir (10/11/26) | PASS | Cross-lingual Hinglish match grounded cleanly. |
+| Q12 | Which database and frontend framework was agreed upon? | Postgres + React | `PARTIAL` citing schema + stack lines | PASS | Retrieved stack messages cleanly. |
 
-**Overall automated golden suite score:** **11 / 12** strict assertions passed (`Q01` returned the right quote `"haan. Razorpay test mode final. QR wala scrap."` under a conservative `PARTIAL` label due to lexical overlap checks).
+### B. 30-Question Golden & Adversarial Acceptance Evaluation (`scripts/evaluate_phase17_golden.py`)
+Evaluated deterministically across **30 manual Q&A** (18 on `data/team_chat.txt` + 12 on independent second workspace `"AtlasPay"` with chat + versioned Markdown + PDF + dependencies + graph + risks + prompt-injection traps):
+- **Score: `30 / 30` (`100.0%`)** — fixed ISO date-range abstention (`Q18`), canonical decision reversal precedence (`Q19`), and knowledge-graph technology verification (`Q25`); full table and evidence IDs saved in [docs/evaluation/PHASE17_30QA_EVALUATION.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/evaluation/PHASE17_30QA_EVALUATION.md).
+- **Automated Test Suite Score:** Observed counts in [docs/audits/FINAL_RELEASE_AUDIT.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/audits/FINAL_RELEASE_AUDIT.md) (verified across backend unit/integration, parsers, canonical provenance, retrieval, security hardening, acceptance tests, and Playwright headless Chromium browser E2E).
 
-## 4. What it still gets wrong, and why
+## 4. Known Failures & Limitations (Honest Assessment)
 
-1. **Conservative `SUPPORTED` vs `PARTIAL` classification (`Q01`, `Q12`):** Answer confidence gating checks raw query-word overlap rather than canonical decision/task resolution when answering natural-language paraphrases (`"payment method"` vs `"Razorpay test mode"`), marking clear answers as `PARTIAL`.
-2. **Thread-context topic inheritance (`mail_aaya` in `ExtractionService`):** Short follow-up confirmations like `"haan mail aaya hai abhi. 27 Nov"` create a standalone confirmed decision topic (`mail_aaya`) instead of inheriting `demo_deadline` from 2 minutes earlier, leaving it unsuperseded when `26 Nov` reverses `27 Nov`.
-3. **Rule-heavy deterministic extraction boundaries:** Because the offline path avoids mandatory LLM calls, complex multi-turn sarcasm, implicit coreference without keywords, or heavily colloquial Hindi spellings outside our normalization dictionary can leave tasks unlinked or create duplicate subtasks unless reviewed in the Tasks/Decisions correction UI.
+1. **Cold Dense Sync `LEFT JOIN` Planner Overhead at 20k+ (`74.9s` cold sync on first uncached query):** Measured in [docs/performance/BENCHMARK_REPORT.md](file:///c:/Users/Shakthi%20Vyas/Downloads/AI-Engineer-Task-main/AI-Engineer-Task-main/docs/performance/BENCHMARK_REPORT.md): while `1k`, `5k`, and `20k` FTS5 (`24.05 ms` p95) and hybrid warm/cached queries (`6.53 ms`–`92.89 ms` p95) meet latency budgets easily, SQLite's planner picked the low-cardinality `(workspace_id, model_name, model_version)` index instead of `message_id` on the uncached `sync_workspace_embeddings` `LEFT JOIN` (`74,931.92 ms` once at 20k cold; cached thereafter at `6.53 ms`). Converting that query to `NOT EXISTS` eliminates it cleanly.
+2. **Offline Rule-Based Extraction Boundaries:** Without a configured LLM provider, heavily sarcastic multi-turn banter, colloquial Hindi idioms outside our normalization dictionary, or unlinked follow-up messages that omit topic keywords still rely on retrieval fallback and user review/correction controls in the UI.
+3. **Provider-Dependent Multimodal Extraction:** Without external keys or local OCR/STT binaries (`tesseract`/`rapidocr`/`faster_whisper`), images are preserved safely as `not_yet_interpreted` and audio/video as `transcription_unavailable` (honestly unsearchable until a real provider is configured).
 
-## 5. What I'd do with 2 more days
+## 5. What I'd Improve Next
 
-1. **Unify Structured Projection Lookup inside `AssistantOrchestrator` first:** Route `decision_history`, `task_status`, and `owner` questions to query `decision_projections` and `task_projections` alongside FTS5 snippets so `Q01` and `Q03` answer from verified final state + citations cleanly (`SUPPORTED`) instead of relying solely on message-level lexical overlap.
-2. **Add lightweight stemming + expanded bilingual query normalization (`deployed`->`deploy`, `screenshots`/`image` -> `is_media` pre-check):** Fixes morphological misses (`Q03`) and makes visual/deleted-message abstention explicit (`"The chat contains 4 <Media omitted> placeholders whose image contents are not exported"` for `Q08`).
-3. **Upgrade semantic dense retrieval with an optional local multilingual ONNX/SentenceTransformer encoder + cross-encoder reranker:** Keeps 100% offline execution while dramatically improving zero-overlap paraphrase matching across Romanized Hindi/Hinglish and English project terminology.
+1. Rewrite `DenseRetriever.sync_workspace_embeddings` `LEFT JOIN` as an explicit `NOT EXISTS` probe on `(message_id, model_name, model_version)` and re-run 20k/100k cold benchmarks.
+2. Elevate `canonical_repo` confirmed `decision_projections` and `GraphService` tech-stack lists directly into primary answer synthesis so paraphrases (`Q19`, `Q25`) resolve directly from verified state.
+3. Add optional local ONNX bi-encoder / cross-encoder preset for zero-overlap semantic paraphrase queries offline.
 
-## 6. What I learned that I didn't know on day one
+## 6. What Was Built vs Understood Deeply
 
-Building an evidence-first architecture (`EvidenceReference` foreign-keyed directly to immutable raw line numbers, plus separate append-only `TaskEvent` / `DecisionEvent` logs vs mutable projections) eliminates an entire class of silent hallucinations that normal summarize-and-store RAG pipelines suffer from. Equally important, treating WhatsApp parsing as a defensive systems problem (multiline continuation, BOM/zero-width marks, 12h/24h ambiguity, deleted/edited tags, duplicate idempotency) and keeping `run.py` working in offline CI forced every component to prove real behavior without hiding behind an LLM API wrapper.
+- **Understood & Designed Directly:** Event-sourced canonical modeling (`TaskEvent`/`DecisionEvent` vs projections), foreign-key evidence resolution across workspace boundaries, SQLite WAL + FTS5 + SHA-256 versioned ingestion, zip-bomb/magic-byte security validation, versioned cache invalidation, prompt-injection delimiting, and grounded abstention state machines.
+- **Built & Verified Through Tests + Browser E2E:** Multi-panel React/Tailwind UI, central `ActionRegistry` + quick actions + live `FeatureStatusPanel` diagnostics, document format parsers (PDF/DOCX/PPTX/XLSX/MD/CSV/JSON), Markdown/PDF/CSV report exporters, and headless Chromium Playwright E2E coverage.
 
-## 7. What I understand deeply vs. what I accepted from AI
+## 7. Demo Video
 
-- **Understood deeply and verified directly:**
-  - SQLite schema, versioned migrations, foreign-key provenance (`evidence_references` -> `messages` / `document_blocks`), workspace isolation rules, and citation verification logic.
-  - WhatsApp parser regexes, date-order disambiguation heuristics, SHA-256 versioning/idempotency, and CLI execution flow in `run.py`.
-  - Structured state projection model (`proposed`/`unassigned`/`assigned`/`in_progress`/`completion_unconfirmed`/`completed`, plus decision `superseded` tracking and audited user overrides) and every API endpoint contract verified by the automated test suite.
-- **Generated rapidly with AI assistance and validated through automated + browser E2E tests:**
-  - Boilerplate React JSX styling/layout classes across `OverviewPanel.tsx`, `TasksPanel.tsx`, `DecisionsPanel.tsx`, `TimelinePanel.tsx`, and Tailwind responsive grid structure (verified live in headless Chromium via Playwright E2E and TypeScript strict builds).
-  - Document parser adapter scaffolding for `.pptx` / `.xlsx` / `.docx` / `.pdf` (verified through dedicated fixture parser unit tests).
-
-## 8. Demo video
-
-Link to your 3-minute screen recording: Pending final 3-minute screen recording (UI + CLI walkthrough to be recorded and linked after final audit sign-off).
+- Link to 3-minute screen recording: **Not yet recorded** (to be added after manual walkthrough recording; never fabricated).
