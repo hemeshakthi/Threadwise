@@ -16,6 +16,7 @@ import { DependenciesPanel } from './components/DependenciesPanel';
 import { MilestonesPanel } from './components/MilestonesPanel';
 import { WorkloadPanel } from './components/WorkloadPanel';
 import { WorkflowsPanel } from './components/WorkflowsPanel';
+import { ReportsPanel } from './components/ReportsPanel';
 import {
   Brain,
   FolderKanban,
@@ -32,9 +33,10 @@ import {
   Flag,
   Users,
   Wand2,
+  BookOpen,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'workflows' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'workflows' | 'reports' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -333,6 +335,18 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('reports')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'reports'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Briefings &amp; Reports</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -411,6 +425,11 @@ export const App: React.FC = () => {
             {/* Workflows & Drafts Tab */}
             {activeTab === 'workflows' && (
               <WorkflowsPanel workspaceId={activeWorkspace.id} initialReplyTarget={replyPrefill} />
+            )}
+
+            {/* Briefings & Reports Tab */}
+            {activeTab === 'reports' && (
+              <ReportsPanel workspaceId={activeWorkspace.id} />
             )}
 
             {/* Ingestion Tab */}

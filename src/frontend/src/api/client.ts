@@ -753,7 +753,51 @@ export const api = {
     return res.json();
   },
 
-  getReportExportUrl(workspaceId: string, reportId: string): string {
-    return `${API_BASE}/workspaces/${workspaceId}/reports/${reportId}/export`;
+  getReportExportUrl(workspaceId: string, reportId: string, format: 'md' | 'pdf' | 'csv' = 'md'): string {
+    return `${API_BASE}/workspaces/${workspaceId}/reports/${reportId}/export?format=${format}`;
+  },
+
+  async generateReport(
+    workspaceId: string,
+    payload: {
+      report_type: string;
+      title?: string;
+      start_date?: string;
+      end_date?: string;
+      cutoff_date?: string;
+      role?: string;
+      period_days?: number;
+    }
+  ): Promise<GeneratedReportItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to generate report'));
+    return res.json();
+  },
+
+  async regenerateReport(workspaceId: string, reportId: string): Promise<GeneratedReportItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports/${reportId}/regenerate`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to regenerate report'));
+    return res.json();
+  },
+
+  async archiveReport(workspaceId: string, reportId: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports/${reportId}/archive`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to archive report'));
+    return res.json();
+  },
+
+  async deleteReport(workspaceId: string, reportId: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports/${reportId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete report'));
   },
 };

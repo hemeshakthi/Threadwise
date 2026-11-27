@@ -194,6 +194,13 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             wf_panel.get_by_role("button", name="Generate Onboarding Brief").click()
             wf_panel.get_by_test_id("onboarding-panel").get_by_text("New Member Onboarding Brief").first.wait_for(timeout=8000)
 
+            # 11. Verify Phase 14 Briefings & Reports tab
+            page.get_by_role("button", name="Briefings & Reports", exact=True).click()
+            rep_panel = page.get_by_test_id("reports-panel")
+            rep_panel.wait_for(timeout=8000)
+            rep_panel.get_by_role("button", name="Generate Report").click()
+            rep_panel.get_by_role("heading", name="Project Handover Briefing").wait_for(timeout=8000)
+
             browser.close()
     finally:
         proc.terminate()

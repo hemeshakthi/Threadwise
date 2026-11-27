@@ -723,64 +723,6 @@ export interface WorkloadAnalysisResponse {
   methodology_note: string;
 }
 
-// Phase 13 — Smart Replies, Meeting Preparation & New Member Onboarding
-export interface ReplyDraftItem {
-  id: string;
-  workspace_id: string;
-  run_id: string;
-  run_status: string;
-  target_type: 'message' | 'thread' | 'answer' | 'custom';
-  target_id: string | null;
-  target_excerpt: string;
-  intent: string;
-  tone: string;
-  length_pref: string;
-  language: string;
-  draft_text: string;
-  edited_text: string;
-  version: number;
-  parent_draft_id: string | null;
-  source_ids: string[];
-  evidence_ids: string[];
-  citations: ResolvedCitation[];
-  claims_review: Array<{ claim_text: string; evidence_ids: string[]; epistemic_status: string }>;
-  uncertain_points: string[];
-  contradictions: string[];
-  insufficient_context: boolean;
-  is_copied: boolean;
-  copied_at: string | null;
-  is_sent: boolean;
-  provider_notice: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface GeneratedReportItem {
-  id: string;
-  workspace_id: string;
-  run_id: string | null;
-  run_status: string;
-  report_type: 'meeting_agenda' | 'onboarding_brief' | string;
-  title: string;
-  content_markdown: string;
-  edited_markdown: string;
-  version: number;
-  parent_report_id: string | null;
-  inputs_snapshot: Record<string, any>;
-  sections: Array<{
-    key: string;
-    title: string;
-    epistemic_status: string;
-    items: Array<{ label: string; suggested_question?: string; evidence_ids: string[]; epistemic_status: string }>;
-    evidence_ids: string[];
-  }>;
-  evidence_ids: string[];
-  citations: ResolvedCitation[];
-  provider_notice: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
 // Phase 12 — Proactive Risks, Knowledge Gaps & Project Pulse
 export interface ProactiveSignalItem {
   id: string;
@@ -828,64 +770,6 @@ export interface SignalsListResponse {
   methodology_note: string;
 }
 
-// Phase 13 — Smart Replies, Meeting Preparation & New Member Onboarding
-export interface ReplyDraftItem {
-  id: string;
-  workspace_id: string;
-  run_id: string;
-  run_status: string;
-  target_type: 'message' | 'thread' | 'answer' | 'custom';
-  target_id: string | null;
-  target_excerpt: string;
-  intent: string;
-  tone: string;
-  length_pref: string;
-  language: string;
-  draft_text: string;
-  edited_text: string;
-  version: number;
-  parent_draft_id: string | null;
-  source_ids: string[];
-  evidence_ids: string[];
-  citations: ResolvedCitation[];
-  claims_review: Array<{ claim_text: string; evidence_ids: string[]; epistemic_status: string }>;
-  uncertain_points: string[];
-  contradictions: string[];
-  insufficient_context: boolean;
-  is_copied: boolean;
-  copied_at: string | null;
-  is_sent: boolean;
-  provider_notice: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface GeneratedReportItem {
-  id: string;
-  workspace_id: string;
-  run_id: string | null;
-  run_status: string;
-  report_type: 'meeting_agenda' | 'onboarding_brief' | string;
-  title: string;
-  content_markdown: string;
-  edited_markdown: string;
-  version: number;
-  parent_report_id: string | null;
-  inputs_snapshot: Record<string, any>;
-  sections: Array<{
-    key: string;
-    title: string;
-    epistemic_status: string;
-    items: Array<{ label: string; suggested_question?: string; evidence_ids: string[]; epistemic_status: string }>;
-    evidence_ids: string[];
-  }>;
-  evidence_ids: string[];
-  citations: ResolvedCitation[];
-  provider_notice: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface ProjectPulseResponse {
   workspace_id: string;
   period: { start_iso: string; end_iso: string; days: number };
@@ -917,7 +801,7 @@ export interface ProjectPulseResponse {
   methodology_note: string;
 }
 
-// Phase 13 — Smart Replies, Meeting Preparation & New Member Onboarding
+// Phase 13 & 14 — Smart Replies, Agendas, Onboarding & Project Reports
 export interface ReplyDraftItem {
   id: string;
   workspace_id: string;
@@ -954,7 +838,7 @@ export interface GeneratedReportItem {
   workspace_id: string;
   run_id: string | null;
   run_status: string;
-  report_type: 'meeting_agenda' | 'onboarding_brief' | string;
+  report_type: string;
   title: string;
   content_markdown: string;
   edited_markdown: string;
@@ -968,9 +852,18 @@ export interface GeneratedReportItem {
     items: Array<{ label: string; suggested_question?: string; evidence_ids: string[]; epistemic_status: string }>;
     evidence_ids: string[];
   }>;
+  tables?: Array<{ name: string; columns: string[]; rows: Record<string, any>[] }>;
+  missing_evidence_note?: string | null;
   evidence_ids: string[];
   citations: ResolvedCitation[];
   provider_notice: string | null;
   created_at: string;
   updated_at: string;
+  generated_at?: string;
+  generator_version?: string;
+  status?: string;
+  is_stale?: boolean;
+  stale_warning?: string | null;
+  exports?: Array<{ id: string; format: string; filename: string; file_size: number; content_hash: string; report_version: number; created_at: string }>;
+  job?: { id: string; status: string; total_steps: number; completed_steps: number; current_step: string | null; progress_pct: number };
 }

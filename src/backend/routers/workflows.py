@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.backend.services.workflow_service import ProviderUnavailableError, WorkflowService
@@ -165,42 +165,3 @@ def create_onboarding_brief(workspace_id: str, payload: OnboardingBriefRequest):
         raise HTTPException(status_code=503, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-
-
-@router.get("/reports")
-def list_reports(workspace_id: str, report_type: str | None = Query(None)):
-    _require_workspace(workspace_id)
-    return WorkflowService.list_reports(workspace_id, report_type=report_type)
-
-
-@router.get("/reports/{report_id}")
-def get_report(workspace_id: str, report_id: str):
-    _require_workspace(workspace_id)
-    try:
-        return WorkflowService.get_report(workspace_id, report_id)
-    except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
-
-
-@router.patch("/reports/{report_id}")
-def update_report(workspace_id: str, report_id: str, payload: ReportUpdateRequest):
-    _require_workspace(workspace_id)
-    try:
-        return WorkflowService.update_report(workspace_id, report_id, payload.edited_markdown, title=payload.title)
-    except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
-
-
-@router.get("/reports/{report_id}/export")
-def export_report(workspace_id: str, report_id: str):
-    _require_workspace(workspace_id)
-    try:
-        rep = WorkflowService.get_report(workspace_id, report_id)
-        safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in rep["title"][:48]) or "report"
-        return Response(
-            content=rep["edited_markdown"],
-            media_type="text/markdown; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{safe_name}_v{rep["version"]}.md"'},
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))

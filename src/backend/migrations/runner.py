@@ -942,6 +942,57 @@ def migrate_011_phase13(cursor: sqlite3.Cursor):
     _add_column_if_missing(cursor, "reports", "updated_at TEXT")
 
 
+@migration(12, "phase14_reports_exports_and_jobs")
+def migrate_012_phase14(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "reports", "source_scope_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "reports", "date_range_start TEXT")
+    _add_column_if_missing(cursor, "reports", "date_range_end TEXT")
+    _add_column_if_missing(cursor, "reports", "cutoff_date TEXT")
+    _add_column_if_missing(cursor, "reports", "generator_version TEXT NOT NULL DEFAULT 'report-engine-1.0'")
+    _add_column_if_missing(cursor, "reports", "data_snapshot_json TEXT NOT NULL DEFAULT '{}'")
+    _add_column_if_missing(cursor, "reports", "status TEXT NOT NULL DEFAULT 'completed'")
+    _add_column_if_missing(cursor, "reports", "tables_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "reports", "recommendations_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "reports", "missing_evidence_note TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_reports_ws_type ON reports(workspace_id, report_type);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS report_jobs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        report_type TEXT NOT NULL,
+        report_id TEXT,
+        status TEXT NOT NULL DEFAULT 'queued', -- queued, running, completed, failed
+        total_steps INTEGER NOT NULL DEFAULT 4,
+        completed_steps INTEGER NOT NULL DEFAULT 0,
+        current_step TEXT,
+        error_message TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_report_jobs_ws ON report_jobs(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS report_exports (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        report_id TEXT NOT NULL,
+        report_version INTEGER NOT NULL DEFAULT 1,
+        format TEXT NOT NULL, -- md, pdf, csv
+        filename TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_report_exports_rid ON report_exports(report_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()
