@@ -1,8 +1,15 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Request
 from src.backend.database import get_db
 from src.backend.config import settings
+from src.backend.services.action_registry import FeatureRegistry
 
 router = APIRouter(prefix="/api/health", tags=["Health"])
+
+
+@router.get("/features")
+def get_feature_registry(request: Request):
+    """Diagnostics endpoint exposing live feature readiness, provider state, and migration health."""
+    return FeatureRegistry.get_diagnostics(request)
 
 @router.get("")
 def health_check():

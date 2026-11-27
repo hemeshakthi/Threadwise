@@ -26,6 +26,22 @@ export const SourceList: React.FC<Props> = ({ workspaceId, sources, onDeleteSour
   const [totalMessages, setTotalMessages] = useState(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  const handleRetryExtract = async (src: Source) => {
+    setRetryingId(src.id);
+    setActionMsg(null);
+    try {
+      await api.triggerExtract(workspaceId);
+      setActionMsg(`Re-indexed intelligence for "${src.filename}".`);
+    } catch (err: any) {
+      setInspectError(err.message || 'Retry failed');
+    } finally {
+      setRetryingId(null);
+    }
+  };
 
   const handleInspect = async (src: Source) => {
     setInspectingSource(src);
@@ -74,6 +90,7 @@ export const SourceList: React.FC<Props> = ({ workspaceId, sources, onDeleteSour
           <FileText className="w-4 h-4" />
           <span>INGESTED SOURCES ({sources.length})</span>
         </div>
+        {actionMsg && <span className="text-xs text-emerald-300">{actionMsg}</span>}
       </div>
 
       {sources.length === 0 ? (
@@ -113,26 +130,47 @@ export const SourceList: React.FC<Props> = ({ workspaceId, sources, onDeleteSour
                   </td>
                   <td className="py-3 px-3">{getStatusBadge(s.status, s.warning_count)}</td>
                   <td className="py-3 px-3 text-right space-x-1.5">
+                    <button
+                      onClick={() => handleRetryExtract(s)}
+                      disabled={retryingId === s.id}
+                      className="px-2 py-1 text-[11px] text-sky-300 hover:bg-slate-700/50 rounded transition focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      title="Re-run extraction on source"
+                    >
+                      {retryingId === s.id ? 'Running...' : 'Re-extract'}
+                    </button>
                     {s.file_type === 'whatsapp' && (
                       <button
                         onClick={() => handleInspect(s)}
-                        className="p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-700/40 rounded transition"
+                        className="p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-slate-700/40 rounded transition focus-visible:ring-2 focus-visible:ring-emerald-400"
                         title="Inspect parsed messages"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <button
-                      onClick={() => {
-                        if (confirm(`Delete source "${s.filename}"?`)) {
-                          onDeleteSource(s.id);
-                        }
-                      }}
-                      className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-slate-700/40 rounded transition"
-                      title="Delete source"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteId === s.id ? (
+                      <>
+                        <button
+                          onClick={() => { setConfirmDeleteId(null); onDeleteSource(s.id); }}
+                          className="px-2 py-1 rounded bg-red-700 hover:bg-red-600 text-white text-[11px] font-semibold"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 rounded bg-slate-700 text-slate-200 text-[11px]"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        onClick={() => setConfirmDeleteId(s.id)}
+                        className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-slate-700/40 rounded transition focus-visible:ring-2 focus-visible:ring-red-400"
+                        title="Delete source"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

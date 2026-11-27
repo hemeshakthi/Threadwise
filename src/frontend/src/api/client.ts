@@ -33,6 +33,9 @@ import {
   ProjectPulseResponse,
   ReplyDraftItem,
   GeneratedReportItem,
+  ActionDefinition,
+  ActionExecuteResponse,
+  FeatureDiagnosticsResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -799,5 +802,32 @@ export const api = {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete report'));
+  },
+
+  // Phase 15 — Central Action Registry & System Diagnostics
+  async listActions(workspaceId: string): Promise<{ items: ActionDefinition[] }> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/actions`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load workspace actions'));
+    return res.json();
+  },
+
+  async executeAction(
+    workspaceId: string,
+    actionId: string,
+    params: Record<string, any> = {}
+  ): Promise<ActionExecuteResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/actions/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action_id: actionId, params }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Action execution failed'));
+    return res.json();
+  },
+
+  async getFeatureDiagnostics(): Promise<FeatureDiagnosticsResponse> {
+    const res = await fetch(`${API_BASE}/health/features`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load feature registry'));
+    return res.json();
   },
 };

@@ -379,110 +379,60 @@ class AssistantOrchestrator:
                         clarification_needed=needs_clarif,
                     )
 
-        # Phase 13 Universal Chat Commands (/reply, /agenda, /onboard or natural equivalents)
-        cmd_low = payload.question.lower().strip()
-        if any(cmd_low.startswith(p) for p in ("/reply", "draft a reply", "draft reply", "smart reply")):
-            from src.backend.services.workflow_service import WorkflowService
-            draft = WorkflowService.generate_reply_draft(
-                workspace_id=workspace_id,
-                target_type="custom",
-                target_text=payload.question,
-                language=target_lang,
-            )
-            d_cits = [
-                cit for eid in draft["evidence_ids"][:6]
-                if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
-            ]
-            d_claims = [
-                AnswerClaim(
-                    claim_text=cl["claim_text"],
-                    evidence_ids=cl.get("evidence_ids") or [],
-                    epistemic_status=cl.get("epistemic_status", "confirmed"),
-                )
-                for cl in draft["claims_review"][:5]
-            ]
-            ans = (
-                f"Generated Smart Reply Draft (v{draft['version']}, saved ID: {draft['id']}, NOT sent automatically):\n\n"
-                f"{draft['draft_text']}"
-            )
-            if draft["uncertain_points"]:
-                ans += f"\n\nUncertain / Needs Confirmation: {'; '.join(draft['uncertain_points'])}"
-            return cls._persist_turn_and_answer(
-                workspace_id=workspace_id,
-                session_id=session_id,
-                question=payload.question,
-                resolved_question=resolved_q,
-                answer_text=ans,
-                result_status=AnswerStatus.PARTIAL if (draft["insufficient_context"] or draft["contradictions"]) else AnswerStatus.SUPPORTED,
-                language=target_lang,
-                confidence=0.88 if not draft["insufficient_context"] else 0.45,
-                route_used=["workflow_smart_reply"],
-                claims=d_claims,
-                citations=d_cits,
-                missing_information=draft["uncertain_points"],
-                related_context=[],
-                as_of_date=payload.as_of_date,
-                clarification_needed=False,
-            )
+        # Phase 15 Central Action Registry Routing (unifies chat commands & quick actions)
+        from src.backend.services.action_registry import ActionRegistry
+        matched_action_id = ActionRegistry.match_command(payload.question)
+        if matched_action_id:
+            action_params: dict[str, Any] = {
+                "question": payload.question,
+                "target_text": payload.question,
+                "language": target_lang,
+                "cutoff_date": payload.as_of_date,
+            }
+            if matched_action_id == "generate_onboarding":
+                role_m = re.search(r"(?:for|role[:\s]+)\s*([A-Za-z0-9 /_-]{3,40})$", payload.question, re.IGNORECASE)
+                action_params["role"] = role_m.group(1).strip() if role_m else "General Contributor"
+            if parsed.date_range:
+                action_params["start_date"] = parsed.date_range.start_iso[:10]
+                action_params["end_date"] = parsed.date_range.end_iso[:10]
 
-        if any(cmd_low.startswith(p) for p in ("/agenda", "prepare meeting agenda", "generate meeting agenda", "meeting prep")):
-            from src.backend.services.workflow_service import WorkflowService
-            rep = WorkflowService.generate_meeting_agenda(workspace_id=workspace_id)
-            r_cits = [
-                cit for eid in rep["evidence_ids"][:6]
+            act_res = ActionRegistry.execute_action(workspace_id, matched_action_id, action_params)
+            a_cits = [
+                cit for eid in act_res["evidence_ids"]
                 if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
+                and (not payload.source_ids or cit.source_id in payload.source_ids)
             ]
-            r_claims = [
-                AnswerClaim(claim_text=sec["title"], evidence_ids=sec.get("evidence_ids", [])[:2], epistemic_status="confirmed")
-                for sec in rep["sections"][:5] if sec.get("evidence_ids")
+            a_claims = [
+                AnswerClaim(claim_text=f"[{c.sender or c.source_filename}] {c.exact_excerpt[:140]}", evidence_ids=[c.evidence_id], epistemic_status="confirmed")
+                for c in a_cits[:5]
+            ]
+            route_tag_map = {
+                "suggest_reply": "workflow_smart_reply",
+                "prepare_meeting": "workflow_meeting_agenda",
+                "generate_onboarding": "workflow_onboarding_brief",
+            }
+            route_val = route_tag_map.get(matched_action_id, f"action_{matched_action_id}")
+            st_val = AnswerStatus(act_res["result_status"])
+            next_acts = [
+                {"id": matched_action_id, "label": f"Open {act_res['label']}", "target_tab": act_res["target_tab"]},
             ]
             return cls._persist_turn_and_answer(
                 workspace_id=workspace_id,
                 session_id=session_id,
                 question=payload.question,
                 resolved_question=resolved_q,
-                answer_text=f"Generated & saved Meeting Agenda (ID: {rep['id']}):\n\n{rep['content_markdown'][:1200]}",
-                result_status=AnswerStatus.SUPPORTED if r_cits else AnswerStatus.PARTIAL,
+                answer_text=act_res["summary"],
+                result_status=st_val,
                 language=target_lang,
-                confidence=0.9,
-                route_used=["workflow_meeting_agenda"],
-                claims=r_claims,
-                citations=r_cits,
-                missing_information=[],
+                confidence=0.9 if st_val == AnswerStatus.SUPPORTED else (0.55 if st_val == AnswerStatus.PARTIAL else 0.0),
+                route_used=[route_val],
+                claims=a_claims,
+                citations=a_cits,
+                missing_information=act_res["missing_information"],
                 related_context=[],
                 as_of_date=payload.as_of_date,
                 clarification_needed=False,
-            )
-
-        if any(cmd_low.startswith(p) for p in ("/onboard", "generate onboarding brief", "onboarding brief", "onboard new")):
-            from src.backend.services.workflow_service import WorkflowService
-            role_m = re.search(r"(?:for|role[:\s]+)\s*([A-Za-z0-9 /_-]{3,40})$", payload.question, re.IGNORECASE)
-            role_val = role_m.group(1).strip() if role_m else "General Contributor"
-            rep = WorkflowService.generate_onboarding_brief(workspace_id=workspace_id, role=role_val, cutoff_date=payload.as_of_date)
-            r_cits = [
-                cit for eid in rep["evidence_ids"][:6]
-                if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
-            ]
-            r_claims = [
-                AnswerClaim(claim_text=sec["title"], evidence_ids=sec.get("evidence_ids", [])[:2], epistemic_status="confirmed")
-                for sec in rep["sections"][:5] if sec.get("evidence_ids")
-            ]
-            return cls._persist_turn_and_answer(
-                workspace_id=workspace_id,
-                session_id=session_id,
-                question=payload.question,
-                resolved_question=resolved_q,
-                answer_text=f"Generated Onboarding Brief for '{role_val}' (ID: {rep['id']}):\n\n{rep['content_markdown'][:1200]}",
-                result_status=AnswerStatus.SUPPORTED if r_cits else AnswerStatus.PARTIAL,
-                language=target_lang,
-                confidence=0.9,
-                route_used=["workflow_onboarding_brief"],
-                claims=r_claims,
-                citations=r_cits,
-                missing_information=[],
-                related_context=[],
-                as_of_date=payload.as_of_date,
-                clarification_needed=False,
+                next_actions=next_acts,
             )
 
         # Graph Traversal & Architecture enrichment for relational queries
@@ -917,6 +867,7 @@ class AssistantOrchestrator:
         related_context: list[ResolvedCitation],
         as_of_date: str | None,
         clarification_needed: bool,
+        next_actions: list[dict[str, str]] | None = None,
     ) -> AskResponse:
         now = datetime.now(timezone.utc).isoformat()
         turn_id = str(uuid.uuid4())
@@ -959,6 +910,16 @@ class AssistantOrchestrator:
                 (now, session_id)
             )
 
+        default_next = next_actions if next_actions is not None else (
+            [
+                {"id": "suggest_reply", "label": "Suggest Reply", "target_tab": "workflows"},
+                {"id": "show_dependencies", "label": "View Dependencies", "target_tab": "dependencies"},
+                {"id": "generate_report", "label": "Generate Handover", "target_tab": "reports"},
+            ] if result_status != AnswerStatus.NOT_FOUND else [
+                {"id": "find_knowledge_gaps", "label": "Find Knowledge Gaps", "target_tab": "overview"},
+            ]
+        )
+
         return AskResponse(
             session_id=session_id,
             turn_id=turn_id,
@@ -974,6 +935,7 @@ class AssistantOrchestrator:
             citations=citations,
             missing_information=missing_information,
             related_context=related_context,
+            next_actions=default_next,
             clarification_needed=clarification_needed,
             created_at=now
         )

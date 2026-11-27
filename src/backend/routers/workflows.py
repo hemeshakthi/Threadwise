@@ -1,6 +1,8 @@
+from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from src.backend.services.action_registry import ActionRegistry
 from src.backend.services.workflow_service import ProviderUnavailableError, WorkflowService
 from src.backend.services.workspace_service import WorkspaceService
 
@@ -56,6 +58,26 @@ class OnboardingBriefRequest(BaseModel):
 class ReportUpdateRequest(BaseModel):
     edited_markdown: str = Field(..., min_length=1)
     title: str | None = None
+
+
+class ActionExecuteRequest(BaseModel):
+    action_id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/actions")
+def list_actions(workspace_id: str):
+    _require_workspace(workspace_id)
+    return {"items": ActionRegistry.list_actions()}
+
+
+@router.post("/actions/execute")
+def execute_action(workspace_id: str, payload: ActionExecuteRequest):
+    _require_workspace(workspace_id)
+    try:
+        return ActionRegistry.execute_action(workspace_id, payload.action_id, payload.params)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
 
 @router.get("/workflow-runs")

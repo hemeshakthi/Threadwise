@@ -17,6 +17,7 @@ import { MilestonesPanel } from './components/MilestonesPanel';
 import { WorkloadPanel } from './components/WorkloadPanel';
 import { WorkflowsPanel } from './components/WorkflowsPanel';
 import { ReportsPanel } from './components/ReportsPanel';
+import { FeatureStatusPanel } from './components/FeatureStatusPanel';
 import {
   Brain,
   FolderKanban,
@@ -34,9 +35,10 @@ import {
   Users,
   Wand2,
   BookOpen,
+  Server,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'workflows' | 'reports' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'workflows' | 'reports' | 'timeline' | 'documents' | 'architecture' | 'ingestion' | 'diagnostics';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -151,6 +153,17 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center space-x-3">
+            <button
+              onClick={() => setActiveTab('diagnostics')}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs border transition focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                activeTab === 'diagnostics'
+                  ? 'bg-emerald-950/60 border-emerald-500 text-emerald-300'
+                  : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Server className="w-3.5 h-3.5" />
+              <span>Diagnostics</span>
+            </button>
             <div className="hidden sm:flex items-center space-x-2 bg-slate-800/70 border border-slate-700/60 px-3 py-1.5 rounded-lg text-xs text-slate-300">
               <span
                 className={`w-2 h-2 rounded-full ${
@@ -201,7 +214,7 @@ export const App: React.FC = () => {
         {activeWorkspace ? (
           <>
             {/* Workspace Navigation Bar */}
-            <div className="flex flex-wrap border-b border-slate-800 gap-1">
+            <nav role="tablist" aria-label="Workspace sections" className="flex flex-wrap border-b border-slate-800 gap-1">
               <button
                 onClick={() => setActiveTab('assistant')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
@@ -357,7 +370,7 @@ export const App: React.FC = () => {
                 <Layers className="w-4 h-4" />
                 <span>Source Ingestion & Messages</span>
               </button>
-            </div>
+            </nav>
 
             {/* AI Assistant Tab */}
             {activeTab === 'assistant' && (
@@ -368,6 +381,7 @@ export const App: React.FC = () => {
                   setReplyPrefill(target);
                   setActiveTab('workflows');
                 }}
+                onNavigateTab={(tab) => setActiveTab(tab as AppTab)}
               />
             )}
 
@@ -431,6 +445,9 @@ export const App: React.FC = () => {
             {activeTab === 'reports' && (
               <ReportsPanel workspaceId={activeWorkspace.id} />
             )}
+
+            {/* Admin / Developer Feature Diagnostics Tab */}
+            {activeTab === 'diagnostics' && <FeatureStatusPanel />}
 
             {/* Ingestion Tab */}
             {activeTab === 'ingestion' && (

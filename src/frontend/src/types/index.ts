@@ -110,6 +110,7 @@ export interface AskResponse {
   citations: ResolvedCitation[];
   missing_information: string[];
   related_context: ResolvedCitation[];
+  next_actions?: Array<{ id: string; label: string; target_tab: string }>;
   clarification_needed: boolean;
   created_at: string;
 }
@@ -866,4 +867,38 @@ export interface GeneratedReportItem {
   stale_warning?: string | null;
   exports?: Array<{ id: string; format: string; filename: string; file_size: number; content_hash: string; report_version: number; created_at: string }>;
   job?: { id: string; status: string; total_steps: number; completed_steps: number; current_step: string | null; progress_pct: number };
+}
+
+// Phase 15 — Central Action Registry & Live Feature Diagnostics
+export interface ActionDefinition {
+  id: string;
+  label: string;
+  description: string;
+  target_tab: string;
+  commands: string[];
+}
+
+export interface ActionExecuteResponse {
+  action_id: string;
+  label: string;
+  target_tab: string;
+  result_status: 'SUPPORTED' | 'PARTIAL' | 'NOT_FOUND';
+  summary: string;
+  evidence_ids: string[];
+  missing_information: string[];
+  data: any;
+}
+
+export interface FeatureDiagnosticsResponse {
+  checked_at: string;
+  overall_status: string;
+  registered_actions_count: number;
+  features: Array<{
+    id: string;
+    name: string;
+    required_route: string;
+    route_registered: boolean;
+    status: 'active' | 'unavailable';
+  }>;
+  providers: Record<string, any>;
 }

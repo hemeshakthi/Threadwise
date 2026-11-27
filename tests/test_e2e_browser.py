@@ -194,12 +194,40 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             wf_panel.get_by_role("button", name="Generate Onboarding Brief").click()
             wf_panel.get_by_test_id("onboarding-panel").get_by_text("New Member Onboarding Brief").first.wait_for(timeout=8000)
 
-            # 11. Verify Phase 14 Briefings & Reports tab
+            # 11. Verify Phase 14 Briefings & Reports tab and downloadable PDF export
             page.get_by_role("button", name="Briefings & Reports", exact=True).click()
             rep_panel = page.get_by_test_id("reports-panel")
             rep_panel.wait_for(timeout=8000)
             rep_panel.get_by_role("button", name="Generate Report").click()
             rep_panel.get_by_role("heading", name="Project Handover Briefing").wait_for(timeout=8000)
+            with page.expect_download(timeout=8000) as download_info:
+                rep_panel.get_by_role("link", name="PDF").first.click()
+            download = download_info.value
+            assert download.suggested_filename.endswith(".pdf")
+
+            # 12. Verify Phase 15 Quick Actions and out-of-scope NOT FOUND abstention
+            page.get_by_role("button", name="AI Assistant", exact=True).click()
+            page.get_by_test_id("quick-actions-bar").get_by_role("button", name="Find Risks").click()
+            page.locator("text=/active project risk|No active risk signals/i").first.wait_for(timeout=8000)
+
+            page.get_by_test_id("assistant-input").fill("What is the CEO phone number?")
+            page.get_by_test_id("assistant-submit").click()
+            page.get_by_text("NOT FOUND").first.wait_for(timeout=8000)
+
+            # 13. Verify invalid upload format rejection in Source Ingestion & Messages
+            import tempfile
+            page.get_by_role("button", name="Source Ingestion & Messages", exact=True).click()
+            with tempfile.TemporaryDirectory() as td:
+                bad_file = Path(td) / "malware.exe"
+                bad_file.write_bytes(b"MZ_TEST")
+                page.locator("input[type='file']").first.set_input_files(str(bad_file))
+                page.get_by_text("Unsupported", exact=False).first.wait_for(timeout=8000)
+
+            # 14. Verify Phase 15 Developer/Admin Diagnostics panel
+            page.get_by_role("button", name="Diagnostics", exact=True).click()
+            diag_panel = page.get_by_test_id("feature-status-panel")
+            diag_panel.wait_for(timeout=8000)
+            diag_panel.get_by_text("Developer & Admin Feature Registry & Diagnostics").wait_for(timeout=8000)
 
             browser.close()
     finally:

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ActionDefinition,
   AskResponse,
   ResolvedCitation,
   SessionSummary,
@@ -35,9 +36,10 @@ interface Props {
   workspaceId: string;
   sources: Source[];
   onDraftReply?: (target: { targetType: 'message' | 'thread' | 'answer' | 'custom'; targetId?: string; targetText?: string }) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
-export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftReply }) => {
+export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftReply, onNavigateTab }) => {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<TurnWithAnswer[]>([]);
@@ -52,12 +54,16 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
   const [showThreadModal, setShowThreadModal] = useState(false);
   const [answerTranslations, setAnswerTranslations] = useState<Record<string, TranslateResponse>>({});
   const [feedbackMap, setFeedbackMap] = useState<Record<string, string>>({});
+  const [pendingFeedback, setPendingFeedback] = useState<{ answerId: string; type: 'wrong_answer' | 'wrong_citation' } | null>(null);
+  const [feedbackNote, setFeedbackNote] = useState('');
+  const [quickActions, setQuickActions] = useState<ActionDefinition[]>([]);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setActiveSessionId(null);
     setTurns([]);
     loadSessions();
+    api.listActions(workspaceId).then((r) => setQuickActions(r.items)).catch(() => {});
   }, [workspaceId]);
 
   useEffect(() => {
@@ -108,23 +114,21 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
     }
   };
 
-  const handleAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = question.trim();
-    if (!q || asking) return;
-
+  const submitQuestion = async (q: string, clearInput = false) => {
+    const clean = q.trim();
+    if (!clean || asking) return;
     setError(null);
     setAsking(true);
     try {
       const res = await api.askQuestion(workspaceId, {
-        question: q,
+        question: clean,
         session_id: activeSessionId,
         source_ids: selectedSourceId === 'all' ? null : [selectedSourceId],
         language_preference: languagePref,
         as_of_date: asOfDate ? `${asOfDate}T23:59:59` : null,
       });
 
-      setQuestion('');
+      if (clearInput) setQuestion('');
       if (!activeSessionId) {
         setActiveSessionId(res.session_id);
         await loadSessions();
@@ -138,7 +142,7 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
           created_at: res.created_at,
         },
       ]);
-      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+      requestAnimationFrame(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }));
     } catch (err: any) {
       setError(err.message || 'Failed to get answer');
     } finally {
@@ -146,20 +150,34 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
     }
   };
 
+  const handleAsk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitQuestion(question, true);
+  };
+
+  const handleQuickAction = async (act: ActionDefinition) => {
+    const cmd = act.commands[0] || act.label;
+    await submitQuestion(cmd, false);
+  };
+
   const handleFeedback = async (
     answerId: string,
-    type: 'helpful' | 'wrong_answer' | 'wrong_citation'
+    type: 'helpful' | 'wrong_answer' | 'wrong_citation',
+    explicitReason?: string | null
   ) => {
-    let reason: string | null = null;
-    if (type !== 'helpful') {
-      reason = window.prompt('Optional note on what was incorrect (leaves original sources untouched):') || null;
+    if (type !== 'helpful' && explicitReason === undefined) {
+      setPendingFeedback({ answerId, type });
+      setFeedbackNote('');
+      return;
     }
     try {
       await api.submitFeedback(workspaceId, answerId, {
         feedback_type: type,
-        reason,
+        reason: explicitReason || null,
       });
       setFeedbackMap((prev) => ({ ...prev, [answerId]: type }));
+      setPendingFeedback(null);
+      setFeedbackNote('');
     } catch (err: any) {
       setError(err.message || 'Failed to submit feedback');
     }
@@ -343,6 +361,11 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
                         <span className="text-[10px] text-slate-400 font-mono">
                           {turn.answer.language.toUpperCase()}
                         </span>
+                        {turn.answer.confidence > 0 && (
+                          <span className="text-[10px] text-slate-400">
+                            {Math.round(turn.answer.confidence * 100)}% grounded match
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center space-x-2.5">
                         <button
@@ -465,6 +488,47 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
                       </div>
                     )}
 
+                    {/* Available Next Actions */}
+                    {turn.answer.next_actions && turn.answer.next_actions.length > 0 && onNavigateTab && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[10px] text-slate-500 mr-1">Next actions:</span>
+                        {turn.answer.next_actions.map((na) => (
+                          <button
+                            key={na.id}
+                            onClick={() => onNavigateTab(na.target_tab)}
+                            className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-700 border border-slate-700 text-[10px] text-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                          >
+                            {na.label} &rarr;
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Inline Feedback Reason Modal/Form (replaces browser prompt) */}
+                    {pendingFeedback?.answerId === turn.answer.answer_id && (
+                      <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-700 flex flex-wrap items-center gap-2 text-xs">
+                        <input
+                          type="text"
+                          value={feedbackNote}
+                          onChange={(e) => setFeedbackNote(e.target.value)}
+                          placeholder="Optional note on what was incorrect (sources stay untouched)..."
+                          className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
+                        />
+                        <button
+                          onClick={() => handleFeedback(pendingFeedback.answerId, pendingFeedback.type, feedbackNote)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
+                        >
+                          Submit
+                        </button>
+                        <button
+                          onClick={() => setPendingFeedback(null)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
                     {/* Feedback Actions */}
                     <div className="pt-2 border-t border-slate-700/40 flex items-center justify-between text-[11px]">
                       <span className="text-slate-500">Was this grounded answer accurate?</span>
@@ -515,6 +579,24 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftR
             <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200 ml-2">
               ✕
             </button>
+          </div>
+        )}
+
+        {/* Central Action Registry Quick Actions */}
+        {quickActions.length > 0 && (
+          <div data-testid="quick-actions-bar" className="px-4 py-2 bg-slate-900/80 border-t border-slate-800 flex flex-wrap gap-1.5">
+            {quickActions.map((act) => (
+              <button
+                key={act.id}
+                type="button"
+                disabled={asking}
+                onClick={() => handleQuickAction(act)}
+                title={act.description}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 hover:text-emerald-300 transition focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50"
+              >
+                {act.label}
+              </button>
+            ))}
           </div>
         )}
 

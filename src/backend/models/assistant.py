@@ -34,6 +34,7 @@ class AskResponse(BaseModel):
     citations: list[ResolvedCitation] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
     related_context: list[ResolvedCitation] = Field(default_factory=list)
+    next_actions: list[dict[str, str]] = Field(default_factory=list)
     clarification_needed: bool = False
     created_at: str
 

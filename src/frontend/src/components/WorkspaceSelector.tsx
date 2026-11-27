@@ -21,6 +21,7 @@ export const WorkspaceSelector: React.FC<Props> = ({
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [loading, setLoading] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,18 +71,39 @@ export const WorkspaceSelector: React.FC<Props> = ({
                   <span>{ws.name}</span>
                   {isActive && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
                 </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (confirm(`Delete workspace "${ws.name}" and all its uploaded sources?`)) {
-                      onDelete(ws.id);
-                    }
-                  }}
-                  className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-400 p-1 transition"
-                  title="Delete workspace"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {confirmDeleteId === ws.id ? (
+                  <span className="inline-flex items-center space-x-1" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        onDelete(ws.id);
+                      }}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-600 text-white"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDeleteId(ws.id);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-400 p-1 transition"
+                    title="Delete workspace"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
               {ws.description && (
                 <p className="text-xs text-slate-400 mt-1 line-clamp-1">{ws.description}</p>
