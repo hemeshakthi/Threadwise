@@ -644,6 +644,16 @@ def migrate_003_retrieval_and_embeddings(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ret_logs_ws ON retrieval_logs(workspace_id);")
 
 
+@migration(4, "assistant_extensions")
+def migrate_004_assistant_extensions(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "answers", "claims_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "answers", "related_context_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "answers", "missing_info_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "answers", "as_of_date TEXT")
+    _add_column_if_missing(cursor, "answers", "resolved_question TEXT")
+    _add_column_if_missing(cursor, "user_feedback", "feedback_type TEXT NOT NULL DEFAULT 'helpful'")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

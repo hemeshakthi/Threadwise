@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from src.backend.config import settings
 from src.backend.database import init_db
 from src.backend.models.common import ErrorResponse
-from src.backend.routers import health, workspaces, sources, evidence, retrieval
+from src.backend.routers import health, workspaces, sources, evidence, retrieval, assistant
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -79,6 +79,7 @@ def create_app() -> FastAPI:
     app.include_router(sources.router)
     app.include_router(evidence.router)
     app.include_router(retrieval.router)
+    app.include_router(assistant.router)
 
     # Mount frontend static distribution if built
     dist_dir = Path(__file__).resolve().parent.parent / "frontend" / "dist"

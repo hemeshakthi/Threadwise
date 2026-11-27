@@ -5,19 +5,21 @@ import { WorkspaceSelector } from './components/WorkspaceSelector';
 import { SourceUploader } from './components/SourceUploader';
 import { SourceList } from './components/SourceList';
 import { ImportReportModal } from './components/ImportReportModal';
+import { AssistantPanel } from './components/AssistantPanel';
 import {
   Brain,
   FolderKanban,
   Activity,
   Layers,
   AlertCircle,
+  Sparkles,
 } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
-  const [activeTab, setActiveTab] = useState<'ingestion' | 'overview'>('ingestion');
+  const [activeTab, setActiveTab] = useState<'assistant' | 'ingestion' | 'overview'>('assistant');
   const [latestReport, setLatestReport] = useState<IngestionReport | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
@@ -177,6 +179,18 @@ export const App: React.FC = () => {
             {/* Workspace Navigation Bar */}
             <div className="flex border-b border-slate-800 space-x-2">
               <button
+                onClick={() => setActiveTab('assistant')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'assistant'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>AI Assistant</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -200,6 +214,11 @@ export const App: React.FC = () => {
                 <span>Workspace Summary</span>
               </button>
             </div>
+
+            {/* AI Assistant Tab */}
+            {activeTab === 'assistant' && (
+              <AssistantPanel workspaceId={activeWorkspace.id} sources={sources} />
+            )}
 
             {/* Ingestion Tab */}
             {activeTab === 'ingestion' && (

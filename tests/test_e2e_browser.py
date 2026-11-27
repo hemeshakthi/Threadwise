@@ -1,0 +1,93 @@
+import os
+import sys
+import time
+import socket
+import subprocess
+import urllib.request
+from pathlib import Path
+import pytest
+from playwright.sync_api import sync_playwright
+
+def _get_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
+    port = _get_free_port()
+    env = os.environ.copy()
+    env["DATA_DIR"] = str(tmp_path / "storage")
+    env["DATABASE_PATH"] = str(tmp_path / "storage" / "e2e.db")
+
+    proc = subprocess.Popen(
+        [sys.executable, "run.py", "--serve", "--host", "127.0.0.1", "--port", str(port)],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        # Wait for backend health
+        for _ in range(30):
+            try:
+                with urllib.request.urlopen(f"{base_url}/api/health", timeout=1) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.3)
+        else:
+            raise RuntimeError("Live E2E server failed to start in time")
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(base_url, wait_until="networkidle")
+
+            # 1. Create workspace via UI
+            page.get_by_role("button", name="New Workspace").click()
+            page.get_by_placeholder("e.g. Capstone Project Team").fill("E2E Test Workspace")
+            page.get_by_role("button", name="Create Workspace").click()
+            page.get_by_text("E2E Test Workspace").first.wait_for(timeout=5000)
+
+            # 2. Switch to Source Ingestion and upload data/team_chat.txt
+            page.get_by_role("button", name="Source Ingestion & Messages").click()
+            file_input = page.locator("input[type='file']")
+            file_input.set_input_files(str(Path("data/team_chat.txt").resolve()))
+
+            # Wait for import report modal and close it
+            page.get_by_text("Source Ingested Successfully").wait_for(timeout=10000)
+            page.get_by_text("102").first.wait_for(timeout=5000)
+            page.get_by_role("button", name="Continue to Workspace").click()
+
+            # 3. Switch to AI Assistant and ask a question
+            page.get_by_role("button", name="AI Assistant").click()
+            page.get_by_test_id("assistant-input").fill("What is the latest payment decision?")
+            page.get_by_test_id("assistant-submit").click()
+
+            # 4. Assert grounded answer and citations appear
+            answer_card = page.get_by_test_id("assistant-answer").first
+            answer_card.wait_for(timeout=10000)
+            assert "SUPPORTED" in answer_card.inner_text().upper()
+            assert "Razorpay test mode" in answer_card.inner_text()
+
+            citations = page.get_by_test_id("citation-card")
+            assert citations.count() >= 1
+
+            # 5. Click first citation card and verify EvidenceModal opens
+            citations.first.click()
+            modal = page.get_by_test_id("evidence-modal")
+            modal.wait_for(timeout=5000)
+            modal_text = modal.inner_text()
+            assert "VERIFIED SOURCE EVIDENCE" in modal_text.upper()
+            assert "team_chat.txt" in modal_text
+            assert "SURROUNDING CONVERSATION CONTEXT" in modal_text.upper()
+            assert "L71" in modal_text
+
+            browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()

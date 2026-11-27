@@ -1,0 +1,614 @@
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+from src.backend.config import settings
+from src.backend.database import get_db
+from src.backend.models.assistant import (
+    AnswerClaim,
+    AnswerStatus,
+    AskRequest,
+    AskResponse,
+    FeedbackRequest,
+    FeedbackResponse,
+    SessionDetailResponse,
+    SessionSummary,
+    TurnWithAnswer,
+)
+from src.backend.models.evidence import ResolvedCitation
+from src.backend.models.retrieval import QueryIntent, RetrievedCandidate, TemporalMode
+from src.backend.repositories.evidence_repo import EvidenceRepository
+from src.backend.retrieval.lexical import LEXICAL_EQUIVALENCES, STOPWORDS
+from src.backend.retrieval.query_parser import QueryParser
+from src.backend.retrieval.router import RoutedRetriever
+
+COMPLETION_MARKERS = {"done", "merged", "finished", "completed", "complete", "khatam", "khatm", "ho gaya", "bought"}
+IN_PROGRESS_MARKERS = {"doing", "working", "kar raha", "chal raha", "%", "wip", "bacha hai", "baaki", "remains"}
+PENDING_COMMITMENT_MARKERS = {"pending", "targeting", "target", "will do", "kar dunga", "kar lunga", "kar raha", " tak", "kal tak", "kal pakka", "sunday", "kal raat", "promise", "rakhte hain", "planned", "agenda"}
+UNASSIGNED_MARKERS = {"koi nahi le raha", "koi aur le lo", "unassigned", "nobody", "kisi ke paas nahi"}
+REVERSAL_MARKERS = {"scrap", "drop", "dropped", "correction", "typo", "instead", "nahi", "final", "badla"}
+
+FOLLOWUP_PRONOUNS = {
+    "it", "they", "them", "he", "she", "that", "those", "this",
+    "afterwards", "after that", "earlier", "original", "before",
+    "uska", "uski", "unhone", "wo", "woh", "baad mein", "pehle"
+}
+
+class AssistantOrchestrator:
+    @staticmethod
+    def create_session(workspace_id: str, title: str | None = None) -> SessionSummary:
+        sid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO query_sessions (id, workspace_id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (sid, workspace_id, title or "New Conversation", now, now)
+            )
+        return SessionSummary(id=sid, workspace_id=workspace_id, title=title or "New Conversation", turn_count=0, created_at=now, updated_at=now)
+
+    @staticmethod
+    def list_sessions(workspace_id: str) -> list[SessionSummary]:
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT s.id, s.workspace_id, s.title, s.created_at, s.updated_at,
+                       COUNT(t.id) AS turn_count
+                FROM query_sessions s
+                LEFT JOIN query_turns t ON t.session_id = s.id
+                WHERE s.workspace_id = ?
+                GROUP BY s.id
+                ORDER BY s.updated_at DESC
+                """,
+                (workspace_id,)
+            )
+            rows = cursor.fetchall()
+        return [SessionSummary(**dict(r)) for r in rows]
+
+    @staticmethod
+    def delete_session(workspace_id: str, session_id: str) -> bool:
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM query_sessions WHERE id = ? AND workspace_id = ?", (session_id, workspace_id))
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def get_session_detail(workspace_id: str, session_id: str) -> SessionDetailResponse | None:
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM query_sessions WHERE id = ? AND workspace_id = ?", (session_id, workspace_id))
+            sess = cursor.fetchone()
+            if not sess:
+                return None
+
+            cursor.execute(
+                "SELECT * FROM query_turns WHERE session_id = ? AND workspace_id = ? ORDER BY created_at ASC",
+                (session_id, workspace_id)
+            )
+            turn_rows = cursor.fetchall()
+            turns: list[TurnWithAnswer] = []
+
+            for tr in turn_rows:
+                cursor.execute("SELECT * FROM answers WHERE turn_id = ? AND workspace_id = ? LIMIT 1", (tr["id"], workspace_id))
+                ans_row = cursor.fetchone()
+                ans_obj: AskResponse | None = None
+                if ans_row:
+                    claims = [AnswerClaim(**c) for c in json.loads(ans_row["claims_json"])]
+                    missing = json.loads(ans_row["missing_info_json"])
+                    rel_ids = json.loads(ans_row["related_context_json"])
+
+                    cursor.execute("SELECT evidence_id FROM answer_evidence WHERE answer_id = ? AND workspace_id = ?", (ans_row["id"], workspace_id))
+                    ev_ids = list(dict.fromkeys(r["evidence_id"] for r in cursor.fetchall()))
+                    citations = [c for c in (EvidenceRepository.resolve_citation(workspace_id, eid) for eid in ev_ids) if c]
+                    related_ctx = [c for c in (EvidenceRepository.resolve_citation(workspace_id, eid) for eid in rel_ids) if c]
+
+                    ans_obj = AskResponse(
+                        session_id=session_id,
+                        turn_id=tr["id"],
+                        answer_id=ans_row["id"],
+                        question=tr["question"],
+                        resolved_question=ans_row["resolved_question"] or tr["question"],
+                        answer_text=ans_row["answer_text"],
+                        result_status=AnswerStatus(ans_row["result_status"]),
+                        language=ans_row["language"],
+                        confidence=ans_row["confidence"],
+                        route_used=[tr["route_selected"]] if tr["route_selected"] else [],
+                        claims=claims,
+                        citations=citations,
+                        missing_information=missing,
+                        related_context=related_ctx,
+                        created_at=ans_row["created_at"]
+                    )
+                turns.append(TurnWithAnswer(turn_id=tr["id"], question=tr["question"], answer=ans_obj, created_at=tr["created_at"]))
+
+        return SessionDetailResponse(
+            id=sess["id"],
+            workspace_id=sess["workspace_id"],
+            title=sess["title"],
+            turns=turns,
+            created_at=sess["created_at"],
+            updated_at=sess["updated_at"]
+        )
+
+    @staticmethod
+    def submit_feedback(workspace_id: str, answer_id: str, payload: FeedbackRequest) -> FeedbackResponse:
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id FROM answers WHERE id = ? AND workspace_id = ?", (answer_id, workspace_id))
+            if not cursor.fetchone():
+                raise ValueError(f"Answer '{answer_id}' not found in workspace '{workspace_id}'.")
+
+            if payload.evidence_id:
+                cursor.execute("SELECT id FROM evidence_references WHERE id = ? AND workspace_id = ?", (payload.evidence_id, workspace_id))
+                if not cursor.fetchone():
+                    raise ValueError(f"Evidence '{payload.evidence_id}' not found in workspace '{workspace_id}'.")
+
+            fb_id = str(uuid.uuid4())
+            now = datetime.now(timezone.utc).isoformat()
+            rating = 1 if payload.feedback_type == "helpful" else -1
+            cursor.execute(
+                """
+                INSERT INTO user_feedback (id, workspace_id, answer_id, evidence_id, rating, correction_text, feedback_type, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (fb_id, workspace_id, answer_id, payload.evidence_id, rating, payload.reason, payload.feedback_type, now)
+            )
+
+        return FeedbackResponse(
+            id=fb_id,
+            workspace_id=workspace_id,
+            answer_id=answer_id,
+            feedback_type=payload.feedback_type,
+            evidence_id=payload.evidence_id,
+            reason=payload.reason,
+            created_at=now
+        )
+
+    @staticmethod
+    def _resolve_follow_up(workspace_id: str, session_id: str, question: str) -> tuple[str, bool, str | None]:
+        """
+        Resolves follow-up pronouns ('who owns it?', 'did they finish?', 'what changed afterwards?')
+        using recent session turns. Returns (resolved_question, clarification_needed, clarifying_prompt).
+        """
+        lower = question.lower().strip()
+        tokens = set(re.findall(r"[a-zA-Z0-9_]+", lower))
+        has_pronoun = bool(tokens.intersection(FOLLOWUP_PRONOUNS)) or any(
+            p in lower for p in ["after that", "what changed", "did they", "who owns it", "earlier decision", "original decision"]
+        )
+        if not has_pronoun:
+            return question, False, None
+
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT t.question, a.resolved_question, a.answer_text, a.claims_json
+                FROM query_turns t
+                LEFT JOIN answers a ON a.turn_id = t.id
+                WHERE t.session_id = ? AND t.workspace_id = ?
+                ORDER BY t.created_at DESC
+                LIMIT 3
+                """,
+                (session_id, workspace_id)
+            )
+            recent = cursor.fetchall()
+
+        if not recent:
+            return question, False, None
+
+        last_turn = recent[0]
+        prev_q = last_turn["resolved_question"] or last_turn["question"]
+        prev_parsed = QueryParser.parse(workspace_id, prev_q)
+
+        # Find core non-sender topic words from previous turn
+        prev_senders_low = {s.lower() for s in prev_parsed.senders}
+        topic_tokens = [e for e in prev_parsed.entities if e.lower() not in prev_senders_low]
+
+        if not topic_tokens and not prev_parsed.senders:
+            return question, False, None
+
+        context_terms: list[str] = []
+        if topic_tokens:
+            context_terms.extend(topic_tokens[:3])
+        if ("they" in tokens or "he" in tokens or "she" in tokens or "unhone" in tokens) and prev_parsed.senders:
+            context_terms.extend(prev_parsed.senders[:1])
+
+        resolved = f"{question} (context: {' '.join(context_terms)})"
+        return resolved, False, None
+
+    @staticmethod
+    def _extract_core_topic_tokens(parsed_query) -> list[str]:
+        """Returns significant topic tokens excluding stopwords and participant names."""
+        sender_lows = {s.lower() for s in parsed_query.senders}
+        extra_attr_stop = {"tell", "show", "give", "find", "list", "did", "was", "has", "does", "happen", "happened", "explain", "say", "said"}
+        core: list[str] = []
+        for ent in parsed_query.entities:
+            low = ent.lower()
+            if low in sender_lows or low in STOPWORDS or low in extra_attr_stop or len(low) < 2:
+                continue
+            core.append(low)
+        return core
+
+    @staticmethod
+    def _expand_token_set(tokens: list[str]) -> set[str]:
+        expanded = set(tokens)
+        for t in tokens:
+            for grp in LEXICAL_EQUIVALENCES:
+                if t in grp:
+                    expanded.update(grp)
+            # Also add singular/plural stem
+            if t.endswith("s") and len(t) > 3:
+                expanded.add(t[:-1])
+        return expanded
+
+    @staticmethod
+    def _classify_epistemic_state(text: str) -> str:
+        low = text.lower()
+        if any(m in low for m in UNASSIGNED_MARKERS):
+            return "unassigned"
+        if any(m in low for m in PENDING_COMMITMENT_MARKERS):
+            return "unconfirmed"
+        if any(m in low for m in IN_PROGRESS_MARKERS):
+            return "in_progress"
+        if any(m in low for m in COMPLETION_MARKERS):
+            return "confirmed"
+        return "confirmed"
+
+    @staticmethod
+    def _is_completion_question(question_low: str) -> bool:
+        return any(
+            w in question_low
+            for w in [
+                "finish", "finished", "complete", "completed", "done", "deployed", "successfully",
+                "happen", "happened", "submitted", "khatam", "hua kya", "ready", "did they", "was it",
+            ]
+        ) or (question_low.startswith("did ") and any(v in question_low for v in ["deploy", "meet", "submit", "build", "fix", "add", "integrate"]))
+
+    @staticmethod
+    def _optional_llm_draft(question: str, language: str, citations: list[ResolvedCitation]) -> str | None:
+        """
+        Optional bounded LLM drafting ONLY when a provider API key is configured.
+        Strictly constrained to retrieved evidence; never invents timestamps or senders.
+        """
+        if not settings.GEMINI_API_KEY and not settings.OPENAI_API_KEY:
+            return None
+
+        evidence_block = "\n".join(
+            f"[{c.evidence_id}] {c.raw_timestamp or c.occurred_at} - {c.sender or 'Document'}: {c.exact_excerpt}"
+            for c in citations[:8]
+        )
+        lang_instr = "Respond in clear Hinglish." if language == "hinglish" else "Respond in clear English."
+        prompt = (
+            f"Answer the user question strictly using ONLY the verified evidence lines below. "
+            f"Do NOT extrapolate planned dates as completed facts. {lang_instr}\n\n"
+            f"Question: {question}\n\nEvidence:\n{evidence_block}\n\nConcise grounded answer:"
+        )
+        try:
+            import httpx
+            if settings.GEMINI_API_KEY:
+                resp = httpx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={settings.GEMINI_API_KEY}",
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                    timeout=10.0,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def ask(cls, workspace_id: str, payload: AskRequest) -> AskResponse:
+        now = datetime.now(timezone.utc).isoformat()
+        session_id = payload.session_id
+        if not session_id:
+            sess = cls.create_session(workspace_id, title=payload.question[:60])
+            session_id = sess.id
+        else:
+            # Verify session belongs to workspace
+            with get_db() as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT id FROM query_sessions WHERE id = ? AND workspace_id = ?", (session_id, workspace_id))
+                if not cur.fetchone():
+                    raise ValueError(f"Session '{session_id}' not found in workspace '{workspace_id}'.")
+
+        # 1. Follow-up context resolution
+        resolved_q, needs_clarif, clarif_text = cls._resolve_follow_up(workspace_id, session_id, payload.question)
+
+        # 2. Routed Retrieval (honoring source scope and optional historical as_of_date)
+        ret = RoutedRetriever.retrieve(
+            workspace_id=workspace_id,
+            question=resolved_q,
+            source_ids=payload.source_ids,
+            end_date=payload.as_of_date,
+            top_k=10,
+            enable_dense=True,
+            enable_rerank=True,
+        )
+        parsed = ret.parsed_query
+        target_lang = payload.language_preference if payload.language_preference != "auto" else (
+            "hinglish" if parsed.language in ["hinglish", "mixed"] else "en"
+        )
+
+        # Handle internal not-yet-available routes transparently
+        if ret.service_status == "not_yet_available":
+            ret_fallback = RoutedRetriever.retrieve(
+                workspace_id=workspace_id,
+                question=resolved_q.replace("depends on", "").replace("dependency", ""),
+                source_ids=payload.source_ids,
+                end_date=payload.as_of_date,
+                top_k=8,
+            )
+            ret = ret_fallback
+
+        # 3. Evidence Verification & Grounding Check
+        core_topics = cls._extract_core_topic_tokens(parsed)
+        aspect_modifiers = {"decision", "decided", "decide", "status", "progress", "owner", "owns", "responsible", "finish", "finished", "completed", "done", "latest", "current", "actually", "successfully", "happen", "happened", "changed", "change", "anyone", "working", "assigned", "unassigned", "about", "detail", "details", "mean", "did", "now", "context", "earlier", "original"}
+        subject_topics = [t for t in core_topics if t not in aspect_modifiers]
+        expanded_subjects = cls._expand_token_set(subject_topics)
+        expanded_core = cls._expand_token_set(core_topics)
+
+        verified_candidates: list[RetrievedCandidate] = []
+        weak_related: list[RetrievedCandidate] = []
+
+        for c in ret.candidates:
+            c_tokens = set(re.findall(r"[a-zA-Z0-9_]+", c.excerpt.lower()))
+            subject_overlap = expanded_subjects.intersection(c_tokens) if expanded_subjects else set()
+            topic_overlap = expanded_core.intersection(c_tokens) if expanded_core else set()
+
+            if parsed.intent == QueryIntent.TIMELINE or parsed.date_range:
+                verified_candidates.append(c)
+            elif not core_topics:
+                verified_candidates.append(c)
+            elif subject_topics:
+                # Require matching at least one primary subject token (or high dense score) so generic modifiers like 'final' don't match unrelated dates
+                if subject_overlap or c.dense_score >= 0.48:
+                    verified_candidates.append(c)
+                else:
+                    weak_related.append(c)
+            elif topic_overlap or c.lexical_score >= 0.45:
+                verified_candidates.append(c)
+            elif c.dense_score >= 0.40:
+                verified_candidates.append(c)
+            else:
+                weak_related.append(c)
+
+        # Deduplicate and sort chronologically for synthesis
+        verified_candidates.sort(key=lambda x: (x.occurred_at or "", x.line_start or 0))
+
+        # 4. Strict Abstention Check (NOT_FOUND)
+        unmatched_specifics = []
+        if verified_candidates and subject_topics:
+            combined_text = " ".join(c.excerpt.lower() for c in verified_candidates)
+            combined_tokens = set(re.findall(r"[a-zA-Z0-9_]+", combined_text))
+            for tok in subject_topics:
+                tok_exp = cls._expand_token_set([tok])
+                if not tok_exp.intersection(combined_tokens) and tok not in combined_text:
+                    unmatched_specifics.append(tok)
+
+        if not verified_candidates or (subject_topics and len(unmatched_specifics) == len(subject_topics)):
+            if target_lang == "hinglish":
+                ans_text = "Chat ya uploaded project sources mein iske baare mein nahi bataya gaya hai (the chat doesn't say)."
+            else:
+                ans_text = "The chat doesn't say. No supporting messages or project document records were found for this question."
+
+            related_cits = [
+                cit for c in (verified_candidates + weak_related)
+                if c.evidence_id and "<media omitted>" not in c.excerpt.lower()
+                and (cit := EvidenceRepository.resolve_citation(workspace_id, c.evidence_id))
+            ][:3]
+            return cls._persist_turn_and_answer(
+                workspace_id=workspace_id,
+                session_id=session_id,
+                question=payload.question,
+                resolved_question=resolved_q,
+                answer_text=ans_text,
+                result_status=AnswerStatus.NOT_FOUND,
+                language=target_lang,
+                confidence=0.0,
+                route_used=ret.route_plan,
+                claims=[],
+                citations=[],
+                missing_information=[f"No evidence found for: {', '.join(subject_topics) or payload.question}"],
+                related_context=related_cits,
+                as_of_date=payload.as_of_date,
+                clarification_needed=False,
+            )
+
+        # 5. Synthesize Grounded Answer (Handling Supersession, Epistemic Status, & Partial Support)
+        claims: list[AnswerClaim] = []
+        missing_info: list[str] = []
+        result_status = AnswerStatus.SUPPORTED
+
+        is_completion_q = cls._is_completion_question(resolved_q.lower())
+        latest_cands = verified_candidates[-5:]
+
+        # Analyze epistemic statuses across verified candidates
+        has_unconfirmed_only = is_completion_q and not any(
+            any(m in c.excerpt.lower() for m in COMPLETION_MARKERS) and not any(pm in c.excerpt.lower() for pm in PENDING_COMMITMENT_MARKERS)
+            for c in verified_candidates
+        )
+
+        # Detect if there is an earlier state that was superseded/corrected by a later message
+        decision_cands = [
+            c for c in verified_candidates
+            if any(dm in c.excerpt.lower() for dm in {"final", "decided", "agreed", "scrap", "drop", "dropped", "decision", "typo", "instead", "nahi", "use karte"})
+        ]
+        has_reversal = len(decision_cands) >= 2 or any(any(rm in c.excerpt.lower() for rm in REVERSAL_MARKERS) for c in verified_candidates[1:])
+
+        # Check if partial (either some requested core topics unmatched, or completion asked when only planned/pending exists)
+        if unmatched_specifics:
+            result_status = AnswerStatus.PARTIAL
+            missing_info.append(f"No direct evidence found for: {', '.join(unmatched_specifics)}")
+        elif has_unconfirmed_only:
+            result_status = AnswerStatus.PARTIAL
+            missing_info.append("The chat records a target/plan or pending status, but does not confirm final completion.")
+
+        # Select primary latest and earlier items
+        if parsed.intent == QueryIntent.DECISION_HISTORY and decision_cands:
+            latest_item = decision_cands[-1]
+            earlier_item = decision_cands[0] if decision_cands[0].message_id != latest_item.message_id else (verified_candidates[0] if verified_candidates[0].message_id != latest_item.message_id else None)
+            ordered_for_claims = [latest_item] + [c for c in reversed(latest_cands) if c.message_id != latest_item.message_id]
+        else:
+            latest_item = verified_candidates[-1]
+            earlier_item = verified_candidates[0] if len(verified_candidates) > 1 and verified_candidates[0].message_id != latest_item.message_id else None
+            ordered_for_claims = list(reversed(latest_cands))
+            if has_reversal and earlier_item and earlier_item not in ordered_for_claims:
+                ordered_for_claims.append(earlier_item)
+
+        for c in ordered_for_claims[:5]:
+            if not c.evidence_id:
+                continue
+            ep_state = cls._classify_epistemic_state(c.excerpt)
+            who = c.sender or c.source_filename
+            when = c.raw_timestamp or f"Line {c.line_start}"
+            claim_str = f"[{who}, {when}]: \"{c.excerpt}\""
+            claims.append(AnswerClaim(
+                claim_text=claim_str,
+                evidence_ids=[c.evidence_id],
+                epistemic_status=ep_state
+            ))
+
+        # Resolve all citations via server-side CitationResolver
+        ev_id_set = list(dict.fromkeys(eid for cl in claims for eid in cl.evidence_ids))
+        resolved_citations = [
+            cit for eid in ev_id_set
+            if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
+        ]
+
+        # Build fluent grounded summary text (or optional bounded LLM draft)
+        llm_text = cls._optional_llm_draft(resolved_q, target_lang, resolved_citations)
+        if llm_text:
+            ans_text = llm_text
+        else:
+            latest_who = latest_item.sender or latest_item.source_filename
+            latest_when = latest_item.raw_timestamp or f"Line {latest_item.line_start}"
+
+            if target_lang == "hinglish":
+                parts: list[str] = []
+                if result_status == AnswerStatus.PARTIAL:
+                    parts.append("Chat mein poori confirmation nahi hai (partial information available):")
+                parts.append(f"Latest update ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
+                if earlier_item:
+                    f_who = earlier_item.sender or earlier_item.source_filename
+                    f_when = earlier_item.raw_timestamp or f"Line {earlier_item.line_start}"
+                    parts.append(f"Isse pehle ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                if missing_info:
+                    parts.append(f"Missing/Unconfirmed: {'; '.join(missing_info)}")
+                ans_text = "\n\n".join(parts)
+            else:
+                parts = []
+                if result_status == AnswerStatus.PARTIAL:
+                    parts.append("The chat provides partial information, but does not confirm everything asked:")
+                parts.append(f"Latest recorded evidence ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
+                if earlier_item:
+                    f_who = earlier_item.sender or earlier_item.source_filename
+                    f_when = earlier_item.raw_timestamp or f"Line {earlier_item.line_start}"
+                    parts.append(f"Earlier context ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                if missing_info:
+                    parts.append(f"Unconfirmed / Missing: {'; '.join(missing_info)}")
+                ans_text = "\n\n".join(parts)
+
+        confidence = round(min(0.98, max(0.35, latest_item.final_score)), 2) if result_status == AnswerStatus.SUPPORTED else 0.55
+
+        return cls._persist_turn_and_answer(
+            workspace_id=workspace_id,
+            session_id=session_id,
+            question=payload.question,
+            resolved_question=resolved_q,
+            answer_text=ans_text,
+            result_status=result_status,
+            language=target_lang,
+            confidence=confidence,
+            route_used=ret.route_plan,
+            claims=claims,
+            citations=resolved_citations,
+            missing_information=missing_info,
+            related_context=[],
+            as_of_date=payload.as_of_date,
+            clarification_needed=needs_clarif,
+        )
+
+    @staticmethod
+    def _persist_turn_and_answer(
+        workspace_id: str,
+        session_id: str,
+        question: str,
+        resolved_question: str,
+        answer_text: str,
+        result_status: AnswerStatus,
+        language: str,
+        confidence: float,
+        route_used: list[str],
+        claims: list[AnswerClaim],
+        citations: list[ResolvedCitation],
+        missing_information: list[str],
+        related_context: list[ResolvedCitation],
+        as_of_date: str | None,
+        clarification_needed: bool,
+    ) -> AskResponse:
+        now = datetime.now(timezone.utc).isoformat()
+        turn_id = str(uuid.uuid4())
+        answer_id = str(uuid.uuid4())
+
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO query_turns (id, session_id, workspace_id, question, language, route_selected, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (turn_id, session_id, workspace_id, question, language, "+".join(route_used), now)
+            )
+            cursor.execute(
+                """
+                INSERT INTO answers (
+                    id, turn_id, workspace_id, answer_text, result_status, language,
+                    confidence, schema_version, created_at, claims_json, related_context_json,
+                    missing_info_json, as_of_date, resolved_question
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, '1.0', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    answer_id, turn_id, workspace_id, answer_text, result_status.value, language,
+                    confidence, now, json.dumps([c.model_dump() for c in claims]),
+                    json.dumps([rc.evidence_id for rc in related_context]),
+                    json.dumps(missing_information), as_of_date, resolved_question
+                )
+            )
+            for cit in citations:
+                cursor.execute(
+                    """
+                    INSERT INTO answer_evidence (id, answer_id, workspace_id, evidence_id, claim_text, relevance_score)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (str(uuid.uuid4()), answer_id, workspace_id, cit.evidence_id, cit.exact_excerpt[:200], 1.0)
+                )
+            cursor.execute(
+                "UPDATE query_sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id)
+            )
+
+        return AskResponse(
+            session_id=session_id,
+            turn_id=turn_id,
+            answer_id=answer_id,
+            question=question,
+            resolved_question=resolved_question,
+            answer_text=answer_text,
+            result_status=result_status,
+            language=language,
+            confidence=confidence,
+            route_used=route_used,
+            claims=claims,
+            citations=citations,
+            missing_information=missing_information,
+            related_context=related_context,
+            clarification_needed=clarification_needed,
+            created_at=now
+        )
