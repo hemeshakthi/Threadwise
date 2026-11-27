@@ -178,6 +178,22 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             wl_panel.get_by_text("effort unknown").first.wait_for(timeout=8000)
             assert "No productivity" in wl_panel.inner_text() or "productivity" in wl_panel.inner_text().lower()
 
+            # 10. Verify Phase 13 Workflows & Drafts (Smart Reply, Meeting Agenda, Onboarding)
+            page.get_by_role("button", name="Workflows & Drafts", exact=True).click()
+            wf_panel = page.get_by_test_id("workflows-panel")
+            wf_panel.wait_for(timeout=8000)
+            wf_panel.get_by_placeholder("Paste a message/topic (e.g. 'payments webhook status' or 'deployment blocker')...").fill("Razorpay payment status")
+            wf_panel.get_by_role("button", name="Generate Grounded Reply Draft").click()
+            wf_panel.get_by_text("sent=false").first.wait_for(timeout=8000)
+
+            wf_panel.get_by_role("button", name="Meeting Prep Agenda").click()
+            wf_panel.get_by_role("button", name="Generate Agenda").click()
+            wf_panel.get_by_test_id("meeting-agenda-panel").get_by_text("Meeting Agenda").first.wait_for(timeout=8000)
+
+            wf_panel.get_by_role("button", name="New Member Onboarding").click()
+            wf_panel.get_by_role("button", name="Generate Onboarding Brief").click()
+            wf_panel.get_by_test_id("onboarding-panel").get_by_text("New Member Onboarding Brief").first.wait_for(timeout=8000)
+
             browser.close()
     finally:
         proc.terminate()

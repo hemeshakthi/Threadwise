@@ -34,9 +34,10 @@ import {
 interface Props {
   workspaceId: string;
   sources: Source[];
+  onDraftReply?: (target: { targetType: 'message' | 'thread' | 'answer' | 'custom'; targetId?: string; targetText?: string }) => void;
 }
 
-export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources }) => {
+export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources, onDraftReply }) => {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<TurnWithAnswer[]>([]);
@@ -376,6 +377,20 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources }) => {
                           <GitFork className="w-3 h-3" />
                           <span>Threads</span>
                         </button>
+                        {onDraftReply && (
+                          <button
+                            onClick={() =>
+                              onDraftReply({
+                                targetType: 'answer',
+                                targetId: turn.answer!.answer_id,
+                                targetText: turn.answer!.answer_text.slice(0, 180),
+                              })
+                            }
+                            className="inline-flex items-center space-x-1 text-[10px] text-amber-300 hover:text-amber-200"
+                          >
+                            <span>Draft Reply</span>
+                          </button>
+                        )}
                         <span className="text-[10px] text-slate-500">
                           {turn.answer.citations.length} {turn.answer.citations.length === 1 ? 'citation' : 'citations'}
                         </span>

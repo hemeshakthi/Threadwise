@@ -31,6 +31,8 @@ import {
   SignalsListResponse,
   ProactiveSignalItem,
   ProjectPulseResponse,
+  ReplyDraftItem,
+  GeneratedReportItem,
 } from '../types';
 
 const API_BASE = '/api';
@@ -637,5 +639,121 @@ export const api = {
     });
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update settings'));
     return res.json();
+  },
+
+  // Phase 13 — Smart Replies, Meeting Preparation & Onboarding
+  async createReplyDraft(
+    workspaceId: string,
+    payload: {
+      target_type?: 'message' | 'thread' | 'answer' | 'custom';
+      target_id?: string | null;
+      target_text?: string | null;
+      intent?: string;
+      tone?: string;
+      length_pref?: 'short' | 'medium' | 'detailed';
+      language?: 'auto' | 'en' | 'hinglish';
+    }
+  ): Promise<ReplyDraftItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reply-drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to generate reply draft'));
+    return res.json();
+  },
+
+  async listReplyDrafts(workspaceId: string): Promise<ReplyDraftItem[]> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reply-drafts`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load reply drafts'));
+    return res.json();
+  },
+
+  async updateReplyDraft(workspaceId: string, draftId: string, editedText: string): Promise<ReplyDraftItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reply-drafts/${draftId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ edited_text: editedText }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to save draft edits'));
+    return res.json();
+  },
+
+  async transformReplyDraft(
+    workspaceId: string,
+    draftId: string,
+    action: 'shorten' | 'clearer' | 'change_tone' | 'regenerate',
+    tone?: string
+  ): Promise<ReplyDraftItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reply-drafts/${draftId}/transform`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, tone }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to transform reply draft'));
+    return res.json();
+  },
+
+  async markReplyDraftCopied(workspaceId: string, draftId: string): Promise<ReplyDraftItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reply-drafts/${draftId}/copy`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to record copy'));
+    return res.json();
+  },
+
+  async createMeetingAgenda(
+    workspaceId: string,
+    payload: {
+      title?: string;
+      meeting_datetime?: string;
+      topics?: string[];
+      participants?: string[];
+      start_date?: string;
+      end_date?: string;
+      parent_report_id?: string;
+    }
+  ): Promise<GeneratedReportItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/meeting-agenda`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to generate meeting agenda'));
+    return res.json();
+  },
+
+  async createOnboardingBrief(
+    workspaceId: string,
+    payload: { role: string; cutoff_date?: string; parent_report_id?: string }
+  ): Promise<GeneratedReportItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/onboarding-brief`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to generate onboarding brief'));
+    return res.json();
+  },
+
+  async listReports(workspaceId: string, reportType?: string): Promise<GeneratedReportItem[]> {
+    const qs = reportType ? `?report_type=${encodeURIComponent(reportType)}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load reports'));
+    return res.json();
+  },
+
+  async updateReport(workspaceId: string, reportId: string, editedMarkdown: string, title?: string): Promise<GeneratedReportItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/reports/${reportId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ edited_markdown: editedMarkdown, title }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update report'));
+    return res.json();
+  },
+
+  getReportExportUrl(workspaceId: string, reportId: string): string {
+    return `${API_BASE}/workspaces/${workspaceId}/reports/${reportId}/export`;
   },
 };

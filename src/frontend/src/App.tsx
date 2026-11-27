@@ -15,6 +15,7 @@ import { ArchitecturePanel } from './components/ArchitecturePanel';
 import { DependenciesPanel } from './components/DependenciesPanel';
 import { MilestonesPanel } from './components/MilestonesPanel';
 import { WorkloadPanel } from './components/WorkloadPanel';
+import { WorkflowsPanel } from './components/WorkflowsPanel';
 import {
   Brain,
   FolderKanban,
@@ -30,15 +31,17 @@ import {
   GitFork,
   Flag,
   Users,
+  Wand2,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'workflows' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
+  const [replyPrefill, setReplyPrefill] = useState<{ targetType: 'message' | 'thread' | 'answer' | 'custom'; targetId?: string; targetText?: string } | null>(null);
   const [latestReport, setLatestReport] = useState<IngestionReport | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
@@ -318,6 +321,18 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('workflows')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'workflows'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>Workflows &amp; Drafts</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -332,7 +347,14 @@ export const App: React.FC = () => {
 
             {/* AI Assistant Tab */}
             {activeTab === 'assistant' && (
-              <AssistantPanel workspaceId={activeWorkspace.id} sources={sources} />
+              <AssistantPanel
+                workspaceId={activeWorkspace.id}
+                sources={sources}
+                onDraftReply={(target) => {
+                  setReplyPrefill(target);
+                  setActiveTab('workflows');
+                }}
+              />
             )}
 
             {/* Overview Tab */}
@@ -384,6 +406,11 @@ export const App: React.FC = () => {
             {/* Team Workload Tab */}
             {activeTab === 'workload' && (
               <WorkloadPanel workspaceId={activeWorkspace.id} />
+            )}
+
+            {/* Workflows & Drafts Tab */}
+            {activeTab === 'workflows' && (
+              <WorkflowsPanel workspaceId={activeWorkspace.id} initialReplyTarget={replyPrefill} />
             )}
 
             {/* Ingestion Tab */}

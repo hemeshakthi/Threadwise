@@ -878,6 +878,70 @@ def migrate_010_phase12(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_signal_events_sid ON signal_events(signal_id);")
 
 
+@migration(11, "smart_replies_agenda_onboarding_workflows")
+def migrate_011_phase13(cursor: sqlite3.Cursor):
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS workflow_runs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        workflow_type TEXT NOT NULL, -- smart_reply, meeting_agenda, onboarding_brief
+        status TEXT NOT NULL, -- queued, running, completed, failed
+        provider_mode TEXT NOT NULL DEFAULT 'deterministic_grounded',
+        inputs_snapshot_json TEXT NOT NULL DEFAULT '{}',
+        output_id TEXT,
+        error_message TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_ws ON workflow_runs(workspace_id, workflow_type);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS reply_drafts (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        target_type TEXT NOT NULL, -- message, thread, answer, custom
+        target_id TEXT,
+        target_excerpt TEXT NOT NULL,
+        intent TEXT NOT NULL DEFAULT 'clarify',
+        tone TEXT NOT NULL DEFAULT 'concise_professional',
+        length_pref TEXT NOT NULL DEFAULT 'medium',
+        language TEXT NOT NULL DEFAULT 'en',
+        draft_text TEXT NOT NULL,
+        edited_text TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        parent_draft_id TEXT,
+        source_ids_json TEXT NOT NULL DEFAULT '[]',
+        evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+        claims_review_json TEXT NOT NULL DEFAULT '[]',
+        uncertain_points_json TEXT NOT NULL DEFAULT '[]',
+        contradictions_json TEXT NOT NULL DEFAULT '[]',
+        insufficient_context INTEGER NOT NULL DEFAULT 0,
+        is_copied INTEGER NOT NULL DEFAULT 0,
+        copied_at TEXT,
+        is_sent INTEGER NOT NULL DEFAULT 0, -- invariant: never auto-sent
+        provider_notice TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_reply_drafts_ws ON reply_drafts(workspace_id);")
+
+    # Extend existing reports table cleanly for versioned meeting agendas and onboarding briefs
+    _add_column_if_missing(cursor, "reports", "run_id TEXT")
+    _add_column_if_missing(cursor, "reports", "version INTEGER NOT NULL DEFAULT 1")
+    _add_column_if_missing(cursor, "reports", "parent_report_id TEXT")
+    _add_column_if_missing(cursor, "reports", "inputs_snapshot_json TEXT NOT NULL DEFAULT '{}'")
+    _add_column_if_missing(cursor, "reports", "sections_json TEXT NOT NULL DEFAULT '[]'")
+    _add_column_if_missing(cursor, "reports", "edited_markdown TEXT")
+    _add_column_if_missing(cursor, "reports", "provider_notice TEXT")
+    _add_column_if_missing(cursor, "reports", "updated_at TEXT")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()
