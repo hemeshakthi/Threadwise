@@ -1,5 +1,11 @@
 from fastapi import APIRouter, HTTPException, status
-from src.backend.models.workspace import WorkspaceCreate, WorkspaceUpdate, WorkspaceResponse
+from src.backend.models.workspace import (
+    WorkspaceCreate,
+    WorkspaceUpdate,
+    WorkspaceResponse,
+    WorkspaceSettings,
+    WorkspaceSettingsUpdate,
+)
 from src.backend.services.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/api/workspaces", tags=["Workspaces"])
@@ -31,3 +37,17 @@ def delete_workspace(workspace_id: str):
     deleted = WorkspaceService.delete_workspace(workspace_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Workspace not found")
+
+@router.get("/{workspace_id}/settings", response_model=WorkspaceSettings)
+def get_workspace_settings(workspace_id: str):
+    settings_obj = WorkspaceService.get_settings(workspace_id)
+    if not settings_obj:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return settings_obj
+
+@router.patch("/{workspace_id}/settings", response_model=WorkspaceSettings)
+def update_workspace_settings(workspace_id: str, payload: WorkspaceSettingsUpdate):
+    settings_obj = WorkspaceService.update_settings(workspace_id, payload)
+    if not settings_obj:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return settings_obj

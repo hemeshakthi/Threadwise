@@ -1,0 +1,626 @@
+import sqlite3
+from datetime import datetime, timezone
+from typing import Callable
+
+MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Cursor], None]]] = []
+
+def migration(version: int, name: str):
+    def decorator(func: Callable[[sqlite3.Cursor], None]):
+        MIGRATIONS.append((version, name, func))
+        return func
+    return decorator
+
+@migration(1, "initial_ingestion_tables")
+def migrate_001_initial(cursor: sqlite3.Cursor):
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS sources (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        file_type TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'queued',
+        error_message TEXT,
+        warning_count INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sources_hash ON sources(content_hash);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        line_start INTEGER NOT NULL,
+        line_end INTEGER NOT NULL,
+        raw_timestamp TEXT NOT NULL,
+        parsed_timestamp TEXT,
+        sender TEXT,
+        content TEXT NOT NULL,
+        message_type TEXT NOT NULL,
+        is_system INTEGER NOT NULL DEFAULT 0,
+        is_media INTEGER NOT NULL DEFAULT 0,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        is_edited INTEGER NOT NULL DEFAULT 0,
+        reply_to TEXT,
+        metadata_json TEXT,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_source ON messages(source_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_workspace ON messages(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(parsed_timestamp);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS document_blocks (
+        id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        block_type TEXT NOT NULL,
+        page_number INTEGER,
+        slide_number INTEGER,
+        sheet_name TEXT,
+        cell_range TEXT,
+        heading TEXT,
+        content TEXT NOT NULL,
+        metadata_json TEXT,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_docblocks_source ON document_blocks(source_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_docblocks_workspace ON document_blocks(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS ingestion_jobs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        total_records INTEGER DEFAULT 0,
+        processed_records INTEGER DEFAULT 0,
+        warnings_json TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='fts_messages';")
+    if not cursor.fetchone():
+        cursor.execute("""
+        CREATE VIRTUAL TABLE fts_messages USING fts5(
+            message_id UNINDEXED,
+            source_id UNINDEXED,
+            workspace_id UNINDEXED,
+            sender,
+            content,
+            tokenize='unicode61 remove_diacritics 2'
+        );
+        """)
+
+    cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='fts_document_blocks';")
+    if not cursor.fetchone():
+        cursor.execute("""
+        CREATE VIRTUAL TABLE fts_document_blocks USING fts5(
+            block_id UNINDEXED,
+            source_id UNINDEXED,
+            workspace_id UNINDEXED,
+            heading,
+            content,
+            tokenize='unicode61 remove_diacritics 2'
+        );
+        """)
+
+def _add_column_if_missing(cursor: sqlite3.Cursor, table: str, column_def: str):
+    col_name = column_def.split()[0]
+    cursor.execute(f"PRAGMA table_info({table});")
+    existing = [row[1] for row in cursor.fetchall()]
+    if col_name not in existing:
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column_def};")
+
+@migration(2, "canonical_evidence_and_temporal_foundation")
+def migrate_002_canonical_foundation(cursor: sqlite3.Cursor):
+    # 1. Workspace Settings
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS workspace_settings (
+        workspace_id TEXT PRIMARY KEY,
+        default_language TEXT NOT NULL DEFAULT 'auto',
+        external_search_enabled INTEGER NOT NULL DEFAULT 0,
+        llm_provider TEXT,
+        embedding_model TEXT,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 2. Source Versions (immutable version history per source file)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS source_versions (
+        id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        version_number INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        storage_path TEXT NOT NULL,
+        parser_version TEXT NOT NULL DEFAULT '1.0',
+        status TEXT NOT NULL DEFAULT 'queued',
+        error_message TEXT,
+        warning_count INTEGER DEFAULT 0,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        UNIQUE(source_id, version_number)
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_source_versions_source ON source_versions(source_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_source_versions_ws_hash ON source_versions(workspace_id, content_hash);")
+
+    # Extend sources, messages, document_blocks, ingestion_jobs safely
+    _add_column_if_missing(cursor, "sources", "current_version_id TEXT")
+    _add_column_if_missing(cursor, "messages", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "messages", "occurred_at TEXT")
+    _add_column_if_missing(cursor, "messages", "recorded_at TEXT")
+    _add_column_if_missing(cursor, "messages", "normalized_content TEXT")
+    _add_column_if_missing(cursor, "document_blocks", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "document_blocks", "recorded_at TEXT")
+    _add_column_if_missing(cursor, "ingestion_jobs", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "ingestion_jobs", "error_message TEXT")
+    _add_column_if_missing(cursor, "ingestion_jobs", "parser_version TEXT DEFAULT '1.0'")
+
+    # 3. Extraction Runs
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS extraction_runs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_version_id TEXT,
+        extraction_method TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        status TEXT NOT NULL,
+        items_extracted INTEGER DEFAULT 0,
+        error_message TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_version_id) REFERENCES source_versions(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 4. Evidence References (strictly foreign-key backed to exact message or document block)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS evidence_references (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_version_id TEXT,
+        message_id TEXT,
+        block_id TEXT,
+        char_start INTEGER,
+        char_end INTEGER,
+        excerpt TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_version_id) REFERENCES source_versions(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (block_id) REFERENCES document_blocks(id) ON DELETE CASCADE,
+        CHECK ((message_id IS NOT NULL AND block_id IS NULL) OR (message_id IS NULL AND block_id IS NOT NULL))
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_evidence_workspace ON evidence_references(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_evidence_message ON evidence_references(message_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_evidence_block ON evidence_references(block_id);")
+
+    # 5. Entities & Entity Mentions
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS entities (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        canonical_name TEXT NOT NULL,
+        entity_type TEXT NOT NULL, -- person, technology, module, system, organization
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'validated',
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        occurred_at TEXT,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        UNIQUE(workspace_id, canonical_name, entity_type)
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_entities_workspace ON entities(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS entity_mentions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        mention_text TEXT NOT NULL,
+        occurred_at TEXT,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_entity_mentions_entity ON entity_mentions(entity_id);")
+
+    # 6. Tasks: Append-only TaskEvents + Materialized TaskProjection
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS task_events (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        event_type TEXT NOT NULL, -- CREATED, ASSIGNED, REASSIGNED, PROGRESS_UPDATED, COMPLETED, BLOCKED, UNASSIGNED, USER_CORRECTED
+        title TEXT NOT NULL,
+        owner_entity_id TEXT,
+        owner_name TEXT,
+        status_value TEXT NOT NULL, -- open, assigned, in_progress, completed, pending, blocked, unassigned, unknown
+        commitment_date TEXT,
+        description TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        superseded_by_event_id TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (owner_entity_id) REFERENCES entities(id) ON DELETE SET NULL,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_task_events_ws_task ON task_events(workspace_id, task_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_task_events_occurred ON task_events(occurred_at);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        normalized_title TEXT NOT NULL,
+        current_owner_entity_id TEXT,
+        current_owner_name TEXT,
+        current_status TEXT NOT NULL,
+        commitment_date TEXT,
+        blocker_summary TEXT,
+        latest_event_id TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (current_owner_entity_id) REFERENCES entities(id) ON DELETE SET NULL,
+        FOREIGN KEY (latest_event_id) REFERENCES task_events(id) ON DELETE SET NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS task_evidence_links (
+        task_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        PRIMARY KEY (task_id, evidence_id),
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 7. Decisions: Append-only DecisionEvents + Materialized DecisionProjection
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS decision_events (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        decision_id TEXT NOT NULL,
+        event_type TEXT NOT NULL, -- PROPOSED, DISCUSSED, CONFIRMED, SUPERSEDED, REOPENED, REJECTED, USER_CORRECTED
+        topic TEXT NOT NULL,
+        decision_text TEXT NOT NULL,
+        proposed_by TEXT,
+        confirmed_by_json TEXT NOT NULL DEFAULT '[]',
+        status_value TEXT NOT NULL, -- proposed, discussing, confirmed, superseded, rejected, reopened
+        supersedes_decision_id TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        superseded_by_event_id TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_decision_events_ws_dec ON decision_events(workspace_id, decision_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_decision_events_occurred ON decision_events(occurred_at);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS decisions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        normalized_topic TEXT NOT NULL,
+        current_decision_text TEXT NOT NULL,
+        current_status TEXT NOT NULL,
+        proposed_by TEXT,
+        confirmed_by_json TEXT NOT NULL DEFAULT '[]',
+        superseded_by_decision_id TEXT,
+        latest_event_id TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (latest_event_id) REFERENCES decision_events(id) ON DELETE SET NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_decisions_workspace ON decisions(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS decision_evidence_links (
+        decision_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        PRIMARY KEY (decision_id, evidence_id),
+        FOREIGN KEY (decision_id) REFERENCES decisions(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 8. Milestones, DependencyEdges, and Graph Relations
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS milestones (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        target_date_raw TEXT,
+        target_date_iso TEXT,
+        actual_date_iso TEXT,
+        status TEXT NOT NULL, -- planned, confirmed, completed, missed, superseded
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS dependency_edges (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        from_task_id TEXT NOT NULL,
+        to_task_id TEXT NOT NULL,
+        dependency_type TEXT NOT NULL, -- blocks, requires, informs
+        rationale TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (from_task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+        FOREIGN KEY (to_task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS graph_relations (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        subject_entity_id TEXT NOT NULL,
+        predicate TEXT NOT NULL,
+        object_entity_id TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        extraction_method TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'unverified',
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (subject_entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        FOREIGN KEY (object_entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 9. QuerySessions, QueryTurns, Answers, AnswerEvidence
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS query_sessions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        title TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS query_turns (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        question TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'en',
+        route_selected TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES query_sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS answers (
+        id TEXT PRIMARY KEY,
+        turn_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        answer_text TEXT NOT NULL,
+        result_status TEXT NOT NULL, -- SUPPORTED, PARTIAL, NOT_FOUND, CONFLICTED, STALE
+        language TEXT NOT NULL DEFAULT 'en',
+        confidence REAL NOT NULL DEFAULT 0.0,
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (turn_id) REFERENCES query_turns(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS answer_evidence (
+        id TEXT PRIMARY KEY,
+        answer_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        claim_text TEXT,
+        relevance_score REAL DEFAULT 1.0,
+        FOREIGN KEY (answer_id) REFERENCES answers(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+
+    # 10. User Feedback, Reports, and Audit Events
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS user_feedback (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        answer_id TEXT NOT NULL,
+        evidence_id TEXT,
+        rating INTEGER, -- -1, 0, 1
+        correction_text TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (answer_id) REFERENCES answers(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE SET NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS reports (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        report_type TEXT NOT NULL, -- state_of_project, onboarding, meeting_agenda, risk_audit
+        title TEXT NOT NULL,
+        content_markdown TEXT NOT NULL,
+        evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        previous_state_json TEXT,
+        new_state_json TEXT,
+        reason TEXT,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_workspace ON audit_events(workspace_id);")
+
+
+def run_migrations(conn: sqlite3.Connection) -> list[str]:
+    """Executes all pending migrations in order inside a transaction."""
+    cursor = conn.cursor()
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+    );
+    """)
+    cursor.execute("SELECT version FROM schema_migrations;")
+    applied_versions = {row[0] for row in cursor.fetchall()}
+
+    newly_applied: list[str] = []
+    for version, name, func in sorted(MIGRATIONS, key=lambda x: x[0]):
+        if version not in applied_versions:
+            func(cursor)
+            now = datetime.now(timezone.utc).isoformat()
+            cursor.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);",
+                (version, name, now)
+            )
+            newly_applied.append(f"{version:03d}_{name}")
+    return newly_applied

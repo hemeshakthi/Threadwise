@@ -1,10 +1,15 @@
 import uuid
 import shutil
 from datetime import datetime, timezone
-from pathlib import Path
 from src.backend.database import get_db
 from src.backend.config import settings
-from src.backend.models.workspace import WorkspaceCreate, WorkspaceUpdate, WorkspaceResponse
+from src.backend.models.workspace import (
+    WorkspaceCreate,
+    WorkspaceUpdate,
+    WorkspaceResponse,
+    WorkspaceSettings,
+    WorkspaceSettingsUpdate,
+)
 
 class WorkspaceService:
     @staticmethod
@@ -12,7 +17,6 @@ class WorkspaceService:
         workspace_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat()
         
-        # Ensure workspace storage folder exists
         ws_dir = settings.DATA_DIR / "workspaces" / workspace_id
         ws_dir.mkdir(parents=True, exist_ok=True)
         (ws_dir / "sources").mkdir(parents=True, exist_ok=True)
@@ -25,6 +29,14 @@ class WorkspaceService:
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (workspace_id, data.name, data.description, now, now)
+            )
+            cursor.execute(
+                """
+                INSERT INTO workspace_settings (
+                    workspace_id, default_language, external_search_enabled, schema_version, updated_at
+                ) VALUES (?, 'auto', 0, '1.0', ?)
+                """,
+                (workspace_id, now)
             )
 
         return WorkspaceResponse(
@@ -46,28 +58,17 @@ class WorkspaceService:
                 SELECT 
                     w.id, w.name, w.description, w.created_at, w.updated_at,
                     COUNT(DISTINCT s.id) as source_count,
-                    COUNT(DISTINCT m.id) as message_count
+                    COUNT(DISTINCT CASE WHEN s.current_version_id IS NULL OR m.source_version_id = s.current_version_id THEN m.id END) as message_count
                 FROM workspaces w
                 LEFT JOIN sources s ON s.workspace_id = w.id
-                LEFT JOIN messages m ON m.workspace_id = w.id
+                LEFT JOIN messages m ON m.source_id = s.id AND m.workspace_id = w.id
                 GROUP BY w.id
                 ORDER BY w.created_at DESC
                 """
             )
             rows = cursor.fetchall()
 
-        return [
-            WorkspaceResponse(
-                id=r["id"],
-                name=r["name"],
-                description=r["description"],
-                created_at=r["created_at"],
-                updated_at=r["updated_at"],
-                source_count=r["source_count"],
-                message_count=r["message_count"]
-            )
-            for r in rows
-        ]
+        return [WorkspaceResponse(**dict(r)) for r in rows]
 
     @staticmethod
     def get_workspace(workspace_id: str) -> WorkspaceResponse | None:
@@ -78,10 +79,10 @@ class WorkspaceService:
                 SELECT 
                     w.id, w.name, w.description, w.created_at, w.updated_at,
                     COUNT(DISTINCT s.id) as source_count,
-                    COUNT(DISTINCT m.id) as message_count
+                    COUNT(DISTINCT CASE WHEN s.current_version_id IS NULL OR m.source_version_id = s.current_version_id THEN m.id END) as message_count
                 FROM workspaces w
                 LEFT JOIN sources s ON s.workspace_id = w.id
-                LEFT JOIN messages m ON m.workspace_id = w.id
+                LEFT JOIN messages m ON m.source_id = s.id AND m.workspace_id = w.id
                 WHERE w.id = ?
                 GROUP BY w.id
                 """,
@@ -89,18 +90,7 @@ class WorkspaceService:
             )
             row = cursor.fetchone()
 
-        if not row:
-            return None
-
-        return WorkspaceResponse(
-            id=row["id"],
-            name=row["name"],
-            description=row["description"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            source_count=row["source_count"],
-            message_count=row["message_count"]
-        )
+        return WorkspaceResponse(**dict(row)) if row else None
 
     @staticmethod
     def update_workspace(workspace_id: str, data: WorkspaceUpdate) -> WorkspaceResponse | None:
@@ -132,9 +122,55 @@ class WorkspaceService:
             cursor.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
             affected = cursor.rowcount > 0
 
-        # Clean up disk files
         ws_dir = settings.DATA_DIR / "workspaces" / workspace_id
         if ws_dir.exists():
             shutil.rmtree(ws_dir, ignore_errors=True)
 
         return affected
+
+    @staticmethod
+    def get_settings(workspace_id: str) -> WorkspaceSettings | None:
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM workspace_settings WHERE workspace_id = ?", (workspace_id,))
+            row = cursor.fetchone()
+        if not row:
+            return None
+        return WorkspaceSettings(
+            workspace_id=row["workspace_id"],
+            default_language=row["default_language"],
+            external_search_enabled=bool(row["external_search_enabled"]),
+            llm_provider=row["llm_provider"],
+            embedding_model=row["embedding_model"],
+            schema_version=row["schema_version"],
+            updated_at=row["updated_at"]
+        )
+
+    @staticmethod
+    def update_settings(workspace_id: str, data: WorkspaceSettingsUpdate) -> WorkspaceSettings | None:
+        existing = WorkspaceService.get_settings(workspace_id)
+        if not existing:
+            return None
+        now = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE workspace_settings SET
+                    default_language = ?,
+                    external_search_enabled = ?,
+                    llm_provider = ?,
+                    embedding_model = ?,
+                    updated_at = ?
+                WHERE workspace_id = ?
+                """,
+                (
+                    data.default_language if data.default_language is not None else existing.default_language,
+                    1 if (data.external_search_enabled if data.external_search_enabled is not None else existing.external_search_enabled) else 0,
+                    data.llm_provider if data.llm_provider is not None else existing.llm_provider,
+                    data.embedding_model if data.embedding_model is not None else existing.embedding_model,
+                    now,
+                    workspace_id
+                )
+            )
+        return WorkspaceService.get_settings(workspace_id)
