@@ -156,6 +156,8 @@ def get_timeline(
     end_date: str | None = Query(None),
     sender: str | None = Query(None),
     source_id: str | None = Query(None),
+    topic: str | None = Query(None),
+    event_type: str | None = Query(None),
     search: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -171,17 +173,24 @@ def get_timeline(
         clauses.append("m.occurred_at >= ?")
         params.append(start_date)
     if end_date:
+        end_bound = f"{end_date}T23:59:59" if len(end_date) == 10 else end_date
         clauses.append("m.occurred_at <= ?")
-        params.append(end_date)
+        params.append(end_bound)
     if sender:
         clauses.append("m.sender = ?")
         params.append(sender)
     if source_id:
         clauses.append("m.source_id = ?")
         params.append(source_id)
+    if event_type and event_type != "all":
+        clauses.append("m.message_type = ?")
+        params.append(event_type)
+    if topic:
+        clauses.append("(m.content LIKE ? OR m.normalized_content LIKE ?)")
+        params.extend([f"%{topic}%", f"%{topic.lower()}%"])
     if search:
-        clauses.append("m.content LIKE ?")
-        params.append(f"%{search}%")
+        clauses.append("(m.content LIKE ? OR m.normalized_content LIKE ?)")
+        params.extend([f"%{search}%", f"%{search.lower()}%"])
 
     where_sql = " AND ".join(clauses)
     with get_db() as conn:
@@ -195,8 +204,8 @@ def get_timeline(
         cursor.execute(
             f"""
             SELECT m.id, m.source_id, s.filename AS source_filename, m.line_start, m.line_end,
-                   m.raw_timestamp, m.occurred_at, m.sender, m.content, m.message_type,
-                   m.is_system, m.is_media, m.is_edited
+                   m.raw_timestamp, m.occurred_at, m.sender, m.content, m.language,
+                   m.message_type, m.reply_to, m.is_system, m.is_media, m.is_edited, m.metadata_json
             FROM messages m
             JOIN sources s ON s.id = m.source_id
             WHERE {where_sql}

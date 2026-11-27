@@ -4,10 +4,12 @@ import {
   ResolvedCitation,
   SessionSummary,
   Source,
+  TranslateResponse,
   TurnWithAnswer,
 } from '../types';
 import { api } from '../api/client';
 import { EvidenceModal } from './EvidenceModal';
+import { ThreadExplorer } from './ThreadExplorer';
 import {
   Send,
   Sparkles,
@@ -24,6 +26,9 @@ import {
   Filter,
   Loader2,
   MessageSquare,
+  Languages,
+  GitFork,
+  X,
 } from 'lucide-react';
 
 interface Props {
@@ -42,6 +47,9 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources }) => {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedCitation, setSelectedCitation] = useState<ResolvedCitation | null>(null);
+  const [threadMsgFilter, setThreadMsgFilter] = useState<string | undefined>(undefined);
+  const [showThreadModal, setShowThreadModal] = useState(false);
+  const [answerTranslations, setAnswerTranslations] = useState<Record<string, TranslateResponse>>({});
   const [feedbackMap, setFeedbackMap] = useState<Record<string, string>>({});
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -335,14 +343,57 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources }) => {
                           {turn.answer.language.toUpperCase()}
                         </span>
                       </div>
-                      <span className="text-[10px] text-slate-500">
-                        {turn.answer.citations.length} {turn.answer.citations.length === 1 ? 'citation' : 'citations'}
-                      </span>
+                      <div className="flex items-center space-x-2.5">
+                        <button
+                          onClick={async () => {
+                            try {
+                              const tr = await api.translateText(
+                                workspaceId,
+                                turn.answer!.answer_text,
+                                turn.answer!.language === 'hinglish' ? 'en' : 'hinglish'
+                              );
+                              setAnswerTranslations((prev) => ({
+                                ...prev,
+                                [turn.answer!.answer_id]: tr,
+                              }));
+                            } catch (err: any) {
+                              setError(err.message || 'Translation failed');
+                            }
+                          }}
+                          className="inline-flex items-center space-x-1 text-[10px] text-sky-400 hover:text-sky-300"
+                        >
+                          <Languages className="w-3 h-3" />
+                          <span>Translate</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            const firstMsgCit = turn.answer!.citations.find((c) => c.message_id);
+                            setThreadMsgFilter(firstMsgCit?.message_id || undefined);
+                            setShowThreadModal(true);
+                          }}
+                          className="inline-flex items-center space-x-1 text-[10px] text-emerald-400 hover:text-emerald-300"
+                        >
+                          <GitFork className="w-3 h-3" />
+                          <span>Threads</span>
+                        </button>
+                        <span className="text-[10px] text-slate-500">
+                          {turn.answer.citations.length} {turn.answer.citations.length === 1 ? 'citation' : 'citations'}
+                        </span>
+                      </div>
                     </div>
 
                     <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
                       {turn.answer.answer_text}
                     </p>
+
+                    {answerTranslations[turn.answer.answer_id] && (
+                      <div className="bg-sky-950/30 border border-sky-800/40 rounded-lg p-2.5 text-xs text-sky-200 whitespace-pre-wrap">
+                        <div className="text-[10px] font-semibold uppercase text-sky-300 mb-1">
+                          Translated ({answerTranslations[turn.answer.answer_id].target_language} • Original preserved above)
+                        </div>
+                        {answerTranslations[turn.answer.answer_id].translated_text}
+                      </div>
+                    )}
 
                     {/* Citations */}
                     {turn.answer.citations.length > 0 && (
@@ -481,6 +532,23 @@ export const AssistantPanel: React.FC<Props> = ({ workspaceId, sources }) => {
           citation={selectedCitation}
           onClose={() => setSelectedCitation(null)}
         />
+      )}
+
+      {/* Reconstructed Discussion Threads Modal */}
+      {showThreadModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-4 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
+              <h3 className="font-bold text-slate-100 text-sm">Discussion Thread Explorer</h3>
+              <button onClick={() => setShowThreadModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <ThreadExplorer workspaceId={workspaceId} messageId={threadMsgFilter} />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

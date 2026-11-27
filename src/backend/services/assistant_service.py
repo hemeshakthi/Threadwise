@@ -494,9 +494,21 @@ class AssistantOrchestrator:
         latest_cands = verified_candidates[-5:]
 
         # Analyze epistemic statuses across verified candidates
-        has_unconfirmed_only = is_completion_q and not any(
-            any(m in c.excerpt.lower() for m in COMPLETION_MARKERS) and not any(pm in c.excerpt.lower() for pm in PENDING_COMMITMENT_MARKERS)
-            for c in verified_candidates
+        decision_confirmed = (
+            parsed.intent == QueryIntent.DECISION_HISTORY
+            and any(
+                any(dm in c.excerpt.lower() for dm in ("confirmed", "final", "decided", "agreed"))
+                and not any(pm in c.excerpt.lower() for pm in ("pending", "tentative", "shayad", "target"))
+                for c in verified_candidates
+            )
+        )
+        has_unconfirmed_only = (
+            is_completion_q
+            and not decision_confirmed
+            and not any(
+                any(m in c.excerpt.lower() for m in COMPLETION_MARKERS) and not any(pm in c.excerpt.lower() for pm in PENDING_COMMITMENT_MARKERS)
+                for c in verified_candidates
+            )
         )
 
         # Detect if there is an earlier state that was superseded/corrected by a later message

@@ -276,10 +276,13 @@ export interface TimelineMessage {
   occurred_at: string | null;
   sender: string | null;
   content: string;
+  language?: string;
   message_type: string;
+  reply_to?: string | null;
   is_system: boolean;
   is_media: boolean;
   is_edited: boolean;
+  metadata_json?: string | null;
 }
 
 export interface TimelineResponse {
@@ -288,6 +291,125 @@ export interface TimelineResponse {
   offset: number;
   participants: string[];
   items: TimelineMessage[];
+}
+
+export interface TimeTravelTaskItem {
+  task_id: string;
+  title: string;
+  owner_name: string | null;
+  status: string;
+  due_date: string | null;
+  occurred_at: string;
+}
+
+export interface TimeTravelDecisionItem {
+  decision_id: string;
+  topic: string;
+  decision_text: string;
+  status: string;
+  proposed_by: string | null;
+  superseded_by: string | null;
+  occurred_at: string;
+}
+
+export interface TimeTravelStateResponse {
+  workspace_id: string;
+  as_of: string;
+  cutoff_iso: string;
+  tasks: TimeTravelTaskItem[];
+  decisions: TimeTravelDecisionItem[];
+  task_events_replayed: number;
+  decision_events_replayed: number;
+}
+
+export interface DateComparisonResponse {
+  workspace_id: string;
+  date_a: string;
+  date_b: string;
+  state_a: TimeTravelStateResponse;
+  state_b: TimeTravelStateResponse;
+  tasks_added: TimeTravelTaskItem[];
+  tasks_changed: Array<{
+    task_id: string;
+    title: string;
+    changes: string[];
+    before: TimeTravelTaskItem;
+    after: TimeTravelTaskItem;
+  }>;
+  decisions_added: TimeTravelDecisionItem[];
+  decisions_changed: Array<{
+    decision_id: string;
+    topic: string;
+    before_status: string;
+    after_status: string;
+    before_text: string;
+    after_text: string;
+  }>;
+  chronological_events: Array<{
+    kind: string;
+    event_type: string;
+    label: string;
+    actor: string | null;
+    new_value: string | null;
+    occurred_at: string;
+    evidence_id: string;
+  }>;
+}
+
+export interface ReactionsSummaryResponse {
+  workspace_id: string;
+  reactions_present: boolean;
+  message: string;
+  items: Array<{
+    id: string;
+    reacting_user: string;
+    emoji: string;
+    target_excerpt: string | null;
+    occurred_at: string | null;
+    source_filename: string;
+  }>;
+}
+
+export interface ThreadMessageMember {
+  role: string;
+  edge_type: string;
+  confidence: number;
+  reason: string | null;
+  message_id: string;
+  source_id: string;
+  source_filename: string;
+  line_start: number;
+  line_end: number;
+  raw_timestamp: string;
+  occurred_at: string | null;
+  sender: string | null;
+  content: string;
+  language?: string;
+}
+
+export interface DiscussionThread {
+  id: string;
+  workspace_id: string;
+  title: string;
+  relationship_type: 'explicit_reply' | 'quoted_reference' | 'inferred_topic_cluster';
+  grouping_method: string;
+  confidence: number;
+  evidence_reason: string;
+  start_at: string | null;
+  end_at: string | null;
+  participants: string[];
+  key_changes: string[];
+  user_status: 'active' | 'ignored' | 'confirmed';
+  messages: ThreadMessageMember[];
+}
+
+export interface TranslateResponse {
+  original_text: string;
+  translated_text: string;
+  detected_language: string;
+  target_language: string;
+  method: string;
+  preserved_original: boolean;
 }
 
 export interface SourceVersion {

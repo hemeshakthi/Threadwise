@@ -108,6 +108,16 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             timeline_panel.wait_for(timeout=8000)
             timeline_panel.get_by_text("Showing 1 - 50 of").wait_for(timeout=8000)
             assert "101 events" in timeline_panel.inner_text()
+            assert "Reactions are not present in this export" in timeline_panel.inner_text()
+
+            timeline_panel.get_by_role("button", name="Time Travel (State As Of)").click()
+            timeline_panel.get_by_test_id("time-travel-panel").get_by_text("no Razorpay, UPI QR manual").wait_for(timeout=8000)
+
+            timeline_panel.get_by_role("button", name="Before / After Compare").click()
+            timeline_panel.get_by_test_id("date-compare-panel").get_by_text("Task Shifts").wait_for(timeout=8000)
+
+            timeline_panel.get_by_role("button", name="Discussion Threads").click()
+            timeline_panel.get_by_test_id("thread-explorer").get_by_text("Inferred Topic Cluster").first.wait_for(timeout=8000)
 
             # 7. Verify Documents & Versions tab (upload, search, preview, versions, compare)
             page.get_by_role("button", name="Documents & Versions", exact=True).click()

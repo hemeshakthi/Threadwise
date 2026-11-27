@@ -17,6 +17,11 @@ import {
   DocumentBlockItem,
   DocumentSearchHit,
   VersionComparisonResponse,
+  TimeTravelStateResponse,
+  DateComparisonResponse,
+  ReactionsSummaryResponse,
+  DiscussionThread,
+  TranslateResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -343,6 +348,8 @@ export const api = {
       end_date?: string;
       sender?: string;
       source_id?: string;
+      topic?: string;
+      event_type?: string;
       search?: string;
       limit?: number;
       offset?: number;
@@ -353,12 +360,71 @@ export const api = {
     if (params?.end_date) q.set('end_date', params.end_date);
     if (params?.sender) q.set('sender', params.sender);
     if (params?.source_id) q.set('source_id', params.source_id);
+    if (params?.topic) q.set('topic', params.topic);
+    if (params?.event_type) q.set('event_type', params.event_type);
     if (params?.search) q.set('search', params.search);
     if (params?.limit !== undefined) q.set('limit', String(params.limit));
     if (params?.offset !== undefined) q.set('offset', String(params.offset));
     const qs = q.toString() ? `?${q.toString()}` : '';
     const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/timeline${qs}`);
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load timeline'));
+    return res.json();
+  },
+
+  async getStateAsOf(workspaceId: string, at: string): Promise<TimeTravelStateResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/temporal/as-of?at=${encodeURIComponent(at)}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to reconstruct historical state'));
+    return res.json();
+  },
+
+  async compareDates(workspaceId: string, dateA: string, dateB: string): Promise<DateComparisonResponse> {
+    const res = await fetch(
+      `${API_BASE}/workspaces/${workspaceId}/temporal/compare?date_a=${encodeURIComponent(dateA)}&date_b=${encodeURIComponent(dateB)}`
+    );
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to compare dates'));
+    return res.json();
+  },
+
+  async getReactionsSummary(workspaceId: string): Promise<ReactionsSummaryResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/temporal/reactions`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load reactions summary'));
+    return res.json();
+  },
+
+  async listThreads(workspaceId: string, messageId?: string): Promise<{ total: number; items: DiscussionThread[] }> {
+    const qs = messageId ? `?message_id=${encodeURIComponent(messageId)}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/threads${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load discussion threads'));
+    return res.json();
+  },
+
+  async reconstructThreads(workspaceId: string): Promise<{ total: number; items: DiscussionThread[] }> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/threads/reconstruct`, { method: 'POST' });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to reconstruct threads'));
+    return res.json();
+  },
+
+  async correctThread(
+    workspaceId: string,
+    threadId: string,
+    payload: { action: 'ignore' | 'confirm' | 'unlink_message'; message_id?: string; reason?: string }
+  ): Promise<DiscussionThread> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/threads/${threadId}/correct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to apply thread correction'));
+    return res.json();
+  },
+
+  async translateText(workspaceId: string, text: string, targetLang: 'en' | 'hinglish' = 'en'): Promise<TranslateResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, target_lang: targetLang }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Translation failed'));
     return res.json();
   },
 

@@ -687,6 +687,70 @@ def migrate_006_multimodal_and_version_confirmation(cursor: sqlite3.Cursor):
     _add_column_if_missing(cursor, "source_versions", "version_note TEXT")
 
 
+@migration(7, "temporal_threads_reactions_multilingual")
+def migrate_007_phase9(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "messages", "language TEXT NOT NULL DEFAULT 'unknown'")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS message_reactions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_version_id TEXT,
+        target_message_id TEXT,
+        target_excerpt TEXT,
+        reacting_user TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        occurred_at TEXT,
+        raw_line TEXT,
+        recorded_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (target_message_id) REFERENCES messages(id) ON DELETE SET NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_reactions_ws ON message_reactions(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS discussion_threads (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        relationship_type TEXT NOT NULL,
+        grouping_method TEXT NOT NULL,
+        confidence REAL NOT NULL,
+        evidence_reason TEXT NOT NULL,
+        start_at TEXT,
+        end_at TEXT,
+        participants_json TEXT NOT NULL DEFAULT '[]',
+        key_changes_json TEXT NOT NULL DEFAULT '[]',
+        user_status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_threads_ws ON discussion_threads(workspace_id);")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS discussion_thread_messages (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member',
+        relationship_type TEXT NOT NULL,
+        confidence REAL NOT NULL,
+        reason TEXT,
+        is_removed INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (thread_id) REFERENCES discussion_threads(id) ON DELETE CASCADE,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_thread_msgs_tid ON discussion_thread_messages(thread_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

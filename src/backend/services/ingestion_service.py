@@ -10,6 +10,7 @@ from src.backend.database import get_db
 from src.backend.models.source import SourceResponse, SourceVersionResponse, IngestionReport
 from src.backend.models.message import ParserResult
 from src.backend.parsers.whatsapp import WhatsAppParser
+from src.backend.parsers.multilingual import detect_message_language, normalize_multilingual_text
 from src.backend.parsers.document import (
     DocumentParser,
     AUDIO_EXTENSIONS,
@@ -298,36 +299,62 @@ class IngestionService:
                     cursor.execute("DELETE FROM fts_messages WHERE source_id = ? AND workspace_id = ?", (source_id, workspace_id))
                     cursor.execute("DELETE FROM fts_document_blocks WHERE source_id = ? AND workspace_id = ?", (source_id, workspace_id))
 
+                inserted_msgs: list[tuple[str, str, str | None]] = []
                 for msg in parse_result.messages:
                     msg_id = str(uuid.uuid4())
                     occurred_at = msg.parsed_timestamp or msg.raw_timestamp
-                    normalized_text = msg.content.lower().strip()
+                    lang = detect_message_language(msg.content)
+                    normalized_text = normalize_multilingual_text(msg.content)
                     cursor.execute(
                         """
                         INSERT INTO messages (
                             id, source_id, source_version_id, workspace_id, line_start, line_end,
                             raw_timestamp, occurred_at, parsed_timestamp, recorded_at,
-                            sender, content, normalized_content,
+                            sender, content, normalized_content, language,
                             message_type, is_system, is_media, is_deleted, is_edited,
                             reply_to, metadata_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg_id, source_id, version_id, workspace_id, msg.line_start, msg.line_end,
                             msg.raw_timestamp, occurred_at, msg.parsed_timestamp, recorded_at,
-                            msg.sender, msg.content, normalized_text,
+                            msg.sender, msg.content, normalized_text, lang,
                             msg.message_type, 1 if msg.is_system else 0, 1 if msg.is_media else 0,
                             1 if msg.is_deleted else 0, 1 if msg.is_edited else 0,
                             msg.reply_to, json.dumps(msg.metadata)
                         )
                     )
+                    inserted_msgs.append((msg_id, msg.content, occurred_at))
                     if make_authoritative:
                         cursor.execute(
                             """
                             INSERT INTO fts_messages (message_id, source_id, workspace_id, sender, content)
                             VALUES (?, ?, ?, ?, ?)
                             """,
-                            (msg_id, source_id, workspace_id, msg.sender or "", msg.content)
+                            (msg_id, source_id, workspace_id, msg.sender or "", normalized_text)
+                        )
+
+                # Store explicit reaction events only when parsed from export
+                for msg in parse_result.messages:
+                    rx = msg.metadata.get("reaction_event")
+                    if rx:
+                        t_excerpt = rx.get("target_excerpt", "")
+                        target_msg_id = next(
+                            (mid for mid, mtxt, _ in inserted_msgs if t_excerpt and t_excerpt.lower() in mtxt.lower() and mid != ""),
+                            None,
+                        )
+                        cursor.execute(
+                            """
+                            INSERT INTO message_reactions (
+                                id, workspace_id, source_id, source_version_id, target_message_id,
+                                target_excerpt, reacting_user, emoji, occurred_at, raw_line, recorded_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                str(uuid.uuid4()), workspace_id, source_id, version_id, target_msg_id,
+                                t_excerpt, rx["reacting_user"], rx["emoji"],
+                                msg.parsed_timestamp or msg.raw_timestamp, msg.content, recorded_at,
+                            ),
                         )
 
                 for blk in parse_result.blocks:

@@ -16,14 +16,22 @@ class WhatsAppParser(BaseParser):
     # or:   03/10/2026, 21:14 - Sender: Message
     # or:   2026-04-01, 10:00 - Sender: Message
     ANDROID_PATTERN = re.compile(
-        r"^((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\s+-\s+(.*)$"
+        r"^((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?(?:\s*(?:Z|[+-]\d{2}:?\d{2}|UTC|IST|EST|PST|GMT))?)\s+-\s+(.*)$"
     )
 
     # iOS patterns (with square brackets):
     # e.g.: [03/10/26, 9:14:15 PM] Sender: Message
     # or:   [2026-04-01, 21:14:15] Sender: Message
     IOS_PATTERN = re.compile(
-        r"^\[((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\]\s+(.*)$"
+        r"^\[((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?(?:\s*(?:Z|[+-]\d{2}:?\d{2}|UTC|IST|EST|PST|GMT))?)\]\s+(.*)$"
+    )
+
+    EXPLICIT_REACTION_RE = re.compile(
+        r"^(.+?)\s+reacted\s+([^\s]+)\s+to\s+[\"\u201c](.+?)[\"\u201d]\s*$"
+    )
+    EXPLICIT_REPLY_PREFIX_RE = re.compile(
+        r"^(?:\[Reply\s+to\s+([^:\]]+):\s*[\"\u201c](.+?)[\"\u201d]\]\s*(.+)|>\s*(?:([^:\n]+):\s*)?([^\n]+)\s*\n(.+))$",
+        re.DOTALL | re.IGNORECASE,
     )
 
     # System notice markers (only matched on system lines without a clean sender prefix)
@@ -77,6 +85,26 @@ class WhatsAppParser(BaseParser):
                 if not (1 <= month <= 12 and 1 <= day <= 31):
                     return None, True
 
+        tz_suffix = ""
+        tz_known = False
+        tz_match = re.search(r"\s*(Z|[+-]\d{2}:?\d{2}|UTC|IST|EST|PST|GMT)\s*$", time_str, re.IGNORECASE)
+        if tz_match:
+            raw_tz = tz_match.group(1).upper()
+            tz_known = True
+            time_str = time_str[:tz_match.start()].strip()
+            if raw_tz in ("Z", "UTC", "GMT"):
+                tz_suffix = "+00:00"
+            elif raw_tz == "IST":
+                tz_suffix = "+05:30"
+            elif raw_tz == "EST":
+                tz_suffix = "-05:00"
+            elif raw_tz == "PST":
+                tz_suffix = "-08:00"
+            elif ":" in raw_tz:
+                tz_suffix = raw_tz
+            else:
+                tz_suffix = f"{raw_tz[:3]}:{raw_tz[3:]}"
+
         has_seconds = (time_str.count(":") == 2)
         try:
             if has_am_pm:
@@ -87,7 +115,7 @@ class WhatsAppParser(BaseParser):
                 t_obj = datetime.strptime(time_str, fmt)
 
             dt = datetime(year, month, day, t_obj.hour, t_obj.minute, t_obj.second)
-            return dt.isoformat(), is_ambiguous
+            return f"{dt.isoformat()}{tz_suffix}", is_ambiguous or not tz_known
         except Exception:
             return None, True
 
@@ -186,7 +214,42 @@ class WhatsAppParser(BaseParser):
             is_edited = False
             message_type = "system" if is_system else "text"
 
+            reply_to_ref: str | None = None
+            extra_meta: dict = {
+                "is_ambiguous_date": current_msg["is_ambiguous"],
+                "timezone_known": current_msg.get("timezone_known", False),
+            }
+
+            rx_match = self.EXPLICIT_REACTION_RE.match(text)
+            if rx_match:
+                is_system = False
+                message_type = "reaction"
+                r_user, r_emoji, r_target = rx_match.groups()
+                sender = sender or r_user.strip()
+                extra_meta["reaction_event"] = {
+                    "reacting_user": r_user.strip(),
+                    "emoji": r_emoji.strip(),
+                    "target_excerpt": r_target.strip(),
+                }
+                participants.add(r_user.strip())
+
             if not is_system:
+
+                # Explicit reply / quoted reference prefix only
+                rp_match = self.EXPLICIT_REPLY_PREFIX_RE.match(text)
+                if rp_match:
+                    g_sender1, g_quote1, g_body1, g_sender2, g_quote2, g_body2 = rp_match.groups()
+                    quoted_sender = (g_sender1 or g_sender2 or "").strip() or None
+                    quoted_excerpt = (g_quote1 or g_quote2 or "").strip()
+                    actual_body = (g_body1 or g_body2 or "").strip()
+                    reply_to_ref = quoted_excerpt
+                    extra_meta["explicit_reply_to"] = {
+                        "quoted_sender": quoted_sender,
+                        "quoted_excerpt": quoted_excerpt,
+                    }
+                    if actual_body:
+                        text = actual_body
+
                 if "<This message was edited>" in text:
                     is_edited = True
                     text = text.replace("<This message was edited>", "").strip()
@@ -218,7 +281,8 @@ class WhatsAppParser(BaseParser):
                 is_media=is_media,
                 is_deleted=is_deleted,
                 is_edited=is_edited,
-                metadata={"is_ambiguous_date": current_msg["is_ambiguous"]}
+                reply_to=reply_to_ref,
+                metadata=extra_meta,
             )
             parsed_messages.append(msg)
             current_msg = None
@@ -236,6 +300,7 @@ class WhatsAppParser(BaseParser):
                 rest = m.group(3)
                 raw_ts = f"{date_str}, {time_str}"
 
+                tz_known = bool(re.search(r"(?:Z|[+-]\d{2}:?\d{2}|UTC|IST|EST|PST|GMT)\s*$", time_str, re.IGNORECASE))
                 parsed_ts, is_ambiguous = self._parse_timestamp(date_str, time_str, is_day_first)
                 if parsed_ts is None:
                     warnings.append(f"Line {idx}: Failed to parse timestamp '{raw_ts}'.")
@@ -250,7 +315,8 @@ class WhatsAppParser(BaseParser):
                     "sender": sender,
                     "content": content,
                     "is_system": is_sys,
-                    "is_ambiguous": is_ambiguous
+                    "is_ambiguous": is_ambiguous,
+                    "timezone_known": tz_known,
                 }
             else:
                 if current_msg:
