@@ -6,20 +6,42 @@
 
 Threadwise transforms unstructured team conversations, WhatsApp project exports, and uploaded technical documents into a persistent, time-aware, evidence-backed project intelligence system. Instead of acting as a stateless chatbot that surfaces isolated lines out of context, Threadwise reconstructs how tasks, ownership, deadlines, dependencies, technical architecture, and decisions evolved over time — answering natural-language queries in English and Hinglish with line- and page-level citations and strict abstention when evidence is missing.
 
-## Assignment Deliverables & Checklist
+## Assignment Deliverables
 
-- **Public GitHub Repository:** Hosted at [`https://github.com/hemeshakthi/Threadwise`](https://github.com/hemeshakthi/Threadwise) with incremental commit history across all development phases (`git log --oneline`).
-- **Task Decomposition:** [docs/DECOMPOSITION.md](docs/DECOMPOSITION.md) completed and committed before any application code (`88da121` prior to `e98bc51`).
-- **Working Implementation:** Run against any WhatsApp export from any directory via `python run.py --chat path/to/chat.txt` (e.g. `python run.py --chat data/team_chat.txt`) or launch the full web UI via `python run.py --serve`.
-- **Testing & Documentation:** Manually worked-out test questions, ground-truth answers, actual system outputs, and `80 passed` / `30/30` evaluation results documented in [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) and [docs/evaluation/PHASE17_30QA_EVALUATION.md](docs/evaluation/PHASE17_30QA_EVALUATION.md).
-- **Final Notes:** [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) is complete with setup commands, architecture explanation, honest limitations, and test scores; demonstration video link is marked pending manual recording (`Not yet recorded` — add link after recording).
-- **Final Submission:** Submit [`https://github.com/hemeshakthi/Threadwise`](https://github.com/hemeshakthi/Threadwise) through the assignment Google Form before the deadline.
+- **Public GitHub Repository:** [`https://github.com/hemeshakthi/Threadwise`](https://github.com/hemeshakthi/Threadwise) with full incremental commit history (`git log --oneline`).
+- **Task Decomposition:** [docs/DECOMPOSITION.md](docs/DECOMPOSITION.md) completed and committed before writing any code (`88da121` prior to `e98bc51`).
+- **Working Implementation:** Executable against any WhatsApp export via `python run.py --chat path/to/chat.txt` or via the full Web App (`python run.py --serve`).
+- **Testing & Documentation:** Manually worked-out test questions, ground-truth answers, and verified results documented in [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) and [docs/evaluation/PHASE17_30QA_EVALUATION.md](docs/evaluation/PHASE17_30QA_EVALUATION.md).
+- **Final Notes:** [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) is complete with architecture summary, exact run steps, Q&A evaluation scores, and limitations.
+
+## Quick Execution Commands
+
+```bash
+# Clone & install
+git clone https://github.com/hemeshakthi/Threadwise.git
+cd Threadwise
+pip install -r requirements.txt
+npm install --prefix src/frontend && npm run build --prefix src/frontend
+
+# 1. Run CLI on the supplied chat export (interactive or single-question JSON)
+python run.py --chat data/team_chat.txt
+python run.py --chat data/team_chat.txt --state --question "What is the latest payment decision?" --json --no-interactive
+
+# 2. Run CLI on any other WhatsApp chat export from any directory
+python run.py --chat /path/to/your_chat.txt
+
+# 3. Start the full Web Application + REST API server (http://127.0.0.1:8000)
+python run.py --serve --host 127.0.0.1 --port 8000
+
+# 4. Run full automated verification (80 backend/parser/security/E2E browser tests)
+python -m pytest -v
+```
 
 ---
 
 ## Table of Contents
 
-1. [The Problem Statement & Mandatory Requirements](#1-the-problem-statement--mandatory-requirements)
+1. [The Problem Statement](#1-the-problem-statement)
 2. [Core Platform Capabilities](#2-core-platform-capabilities)
 3. [All 12 Specialized Intelligence Capabilities](#3-all-12-specialized-intelligence-capabilities)
 4. [User Experience & Application Navigation](#4-user-experience--application-navigation)
@@ -37,11 +59,9 @@ Threadwise transforms unstructured team conversations, WhatsApp project exports,
 
 ---
 
-## 1. The Problem Statement & Mandatory Requirements
+## 1. The Problem Statement
 
-### 1.1 Why Unstructured Team Chats Break Standard Chatbots
-
-Engineering and student project teams coordinate through long-running chats packed with:
+Engineering and project teams coordinate through long-running, unstructured conversations packed with:
 
 - Casual brainstorming mixed with binding technical decisions
 - Multi-turn ownership transfers, delegation requests, and silent non-acceptances
@@ -49,36 +69,7 @@ Engineering and student project teams coordinate through long-running chats pack
 - Cross-language English + Romanized Hindi (**Hinglish**) updates (`"payments webhook bacha hai"`, `"QR wala scrap"`)
 - Dependencies, blockers, `<Media omitted>` markers, edited messages, and unconfirmed completion claims
 
-A naive vector-RAG chatbot fails this problem because similarity search cannot distinguish an early rejected proposal from the latest active decision, cannot tell whether a deadline passing means work finished, and often guesses owners or progress instead of refusing when sources are silent.
-
-### 1.2 Mandatory Assignment Requirement Traceability Matrix
-
-| # | Original Requirement | Threadwise Implementation | Implementation Status | Verification |
-|---|---|---|---|---|
-| 1 | Read WhatsApp-export chat conversations | `WhatsAppParser` handles 12h/24h Android/iOS exports, multiline continuations, BOM/zero-width marks, ambiguous `DD/MM` vs `MM/DD` warnings | **IMPLEMENTED AND VERIFIED** | [tests/test_whatsapp_parser.py](tests/test_whatsapp_parser.py) |
-| 2 | Understand English and Hinglish | Bilingual normalization (`LEXICAL_EQUIVALENCES`, `detect_message_language`) + deterministic `local-subword-hinglish-v1` embeddings | **IMPLEMENTED AND VERIFIED** | [tests/test_assistant.py](tests/test_assistant.py), [tests/test_phase9_temporal_and_multilingual.py](tests/test_phase9_temporal_and_multilingual.py) |
-| 3 | Answer natural-language questions | Universal `AssistantOrchestrator` routes queries across structured state, FTS5 BM25, dense search, knowledge graph, and workflows | **IMPLEMENTED AND VERIFIED** | [tests/test_assistant.py](tests/test_assistant.py) |
-| 4 | Provide verifiable evidence | Every factual claim attaches FK-backed `evidence_references` entries via `EvidenceRepository` | **IMPLEMENTED AND VERIFIED** | [tests/test_canonical_integrity.py](tests/test_canonical_integrity.py) |
-| 5 | Citations include timestamp, sender, and line/message ID | `ResolvedCitation` exposes `raw_timestamp`, `occurred_at`, `sender`, `line_start`–`line_end`, `message_id`, or doc page/slide/sheet/range | **IMPLEMENTED AND VERIFIED** | [tests/test_canonical_integrity.py](tests/test_canonical_integrity.py), [tests/test_e2e_browser.py](tests/test_e2e_browser.py) |
-| 6 | Abstain when sources lack enough evidence | Strict grounding verification gate checks topic coverage, attributes, omitted media, and horizons | **IMPLEMENTED AND VERIFIED** | [tests/test_assistant.py](tests/test_assistant.py) |
-| 7 | Explicit `"The chat doesn't say"` abstention response | `AnswerStatus.NOT_FOUND` returns `"The chat doesn't say..."` / Hinglish equivalent with zero invented citations | **IMPLEMENTED AND VERIFIED** | [tests/test_assistant.py](tests/test_assistant.py), [tests/test_phase17_acceptance.py](tests/test_phase17_acceptance.py) |
-| 8 | Reconstruct current project decisions | Append-only `DecisionEvent` log + `decisions` projection tracking `proposed`, `confirmed`, `superseded`, and user overrides | **IMPLEMENTED AND VERIFIED** | [tests/test_extraction.py](tests/test_extraction.py) |
-| 9 | Identify task ownership | `tasks` projections and `TaskEvent` history track explicit claims, delegations, and owner transfers | **IMPLEMENTED AND VERIFIED** | [tests/test_extraction.py](tests/test_extraction.py) |
-| 10 | Identify open tasks | Status taxonomy tracks `proposed`, `assigned`, `in_progress`, `blocked`, `completion_unconfirmed` | **IMPLEMENTED AND VERIFIED** | [tests/test_extraction.py](tests/test_extraction.py) |
-| 11 | Identify unassigned tasks | Explicit `unassigned` state (`"koi nahi le raha"`, `"unassigned"`, open agenda tasks) flagged in overview and Q&A | **IMPLEMENTED AND VERIFIED** | [tests/test_phase11_execution.py](tests/test_phase11_execution.py) |
-| 12 | Understand changing responsibilities | Reassignments emit audited `REASSIGNED` `TaskEvent` records linking previous and new owners | **IMPLEMENTED AND VERIFIED** | [tests/test_canonical_integrity.py](tests/test_canonical_integrity.py) |
-| 13 | Track project progress | Distinguishes `completed` from `in_progress` / `completion_unconfirmed` without assuming missed targets completed | **IMPLEMENTED AND VERIFIED** | [tests/test_phase11_execution.py](tests/test_phase11_execution.py) |
-| 14 | Preserve follow-up conversation context | Session history (`query_sessions`, `query_turns`) resolves pronouns and prior entities cleanly | **IMPLEMENTED AND VERIFIED** | [tests/test_assistant.py](tests/test_assistant.py) |
-| 15 | Handle unseen chats without hardcoding | Workspace-isolated DB & zero hardcoded sample names/facts in `src/` | **IMPLEMENTED AND VERIFIED** | [tests/test_phase17_acceptance.py](tests/test_phase17_acceptance.py) |
-| 16 | Support `python run.py --chat path/to/chat.txt` | Portable CLI entrypoint works from any working directory with `--state`, `--question`, `--json`, `--diagnostics` | **IMPLEMENTED AND VERIFIED** | [tests/test_phase7_cli_and_golden.py](tests/test_phase7_cli_and_golden.py), [tests/test_phase17_acceptance.py](tests/test_phase17_acceptance.py) |
-| 17 | At least 10 manually worked-out Q&A cases | 12 core sample-chat golden Q&A (`tests/golden/sample_chat_golden.json`) + 30-question multi-workspace acceptance evaluation | **IMPLEMENTED AND VERIFIED** | [tests/test_phase7_cli_and_golden.py](tests/test_phase7_cli_and_golden.py), [docs/evaluation/PHASE17_30QA_EVALUATION.md](docs/evaluation/PHASE17_30QA_EVALUATION.md) |
-| 18 | Honest evaluation reporting | Full per-question results, actual scores, and real limitations preserved cleanly | **IMPLEMENTED AND VERIFIED** | [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md), [docs/audits/FINAL_RELEASE_AUDIT.md](docs/audits/FINAL_RELEASE_AUDIT.md) |
-| 19 | `docs/DECOMPOSITION.md` committed before code | Verified in git commit `88da121` prior to first code commit `e98bc51` | **IMPLEMENTED AND VERIFIED** | [docs/DECOMPOSITION.md](docs/DECOMPOSITION.md) |
-| 20 | Incremental development commit discipline | Commit history traces Phases 0 through 17 step-by-step | **IMPLEMENTED AND VERIFIED** | `git log --oneline` |
-| 21 | Complete `docs/FINAL_NOTES.md` | Contains run steps, architecture summary, Q&A table, test counts, limitations, improvements, and AI disclosure | **IMPLEMENTED AND VERIFIED** | [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) |
-| 22 | Demo video link when recorded | Marked transparently as pending manual screen recording (`Not yet recorded`) — no fabricated URL | **PARTIALLY IMPLEMENTED** | [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) |
-| 23 | Publicly accessible GitHub repository | Configured for `https://github.com/hemeshakthi/Threadwise.git` | **IMPLEMENTED AND VERIFIED** | Remote configuration & push check |
-| 24 | Assignment form submission checklist preserved | Submission checklist kept intact without fabricating external submission confirmation | **IMPLEMENTED AND VERIFIED** | [docs/audits/FINAL_RELEASE_AUDIT.md](docs/audits/FINAL_RELEASE_AUDIT.md) |
+A naive vector-RAG chatbot fails this problem because similarity search cannot distinguish an early rejected proposal from the latest active decision, cannot tell whether a deadline passing means work finished, and often guesses owners or progress instead of refusing when sources are silent. Threadwise solves this by converting raw chat exports and project documents into an immutable evidence store, append-only task and decision event history, a relational knowledge graph, and an abstention-first hybrid retrieval pipeline.
 
 ---
 
@@ -491,18 +482,36 @@ python run.py --chat path/to/another_team_chat.txt --state --json --no-interacti
 python run.py --diagnostics --json
 ```
 
-### Full Web Application Startup
+### Full Web Application Startup & Live Verification
 
-Database migrations (`14` migrations) initialize automatically on startup (`init_db()` in FastAPI `lifespan`):
+Database migrations (`14` migrations) initialize automatically on startup (`init_db()` inside FastAPI `lifespan`):
 
 ```bash
+# Option A: Unified production server (serves backend API + compiled React frontend on port 8000)
 python run.py --serve --host 127.0.0.1 --port 8000
+
+# Option B: Direct Uvicorn entrypoint
+uvicorn src.backend.main:app --host 127.0.0.1 --port 8000
+
+# Option C: Hot-reload development mode (run in two separate terminals)
+# Terminal 1 (Backend API):
+uvicorn src.backend.main:app --host 127.0.0.1 --port 8000 --reload
+# Terminal 2 (Frontend Vite dev server):
+npm run dev --prefix src/frontend
+```
+
+Verify the running server and endpoints:
+
+```bash
+# Health, readiness & feature registry probes
+curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8000/api/health/live
+curl http://127.0.0.1:8000/api/health/ready
+curl http://127.0.0.1:8000/api/health/features
 ```
 
 - **Web App:** `http://127.0.0.1:8000`
 - **Interactive OpenAPI Docs:** `http://127.0.0.1:8000/docs`
-- **Health & Readiness Endpoints:** `GET /api/health`, `GET /api/health/live`, `GET /api/health/ready`, `GET /api/health/features`
-- **Frontend Dev Mode (optional hot reload):** Run `python run.py --serve` in Terminal 1 and `npm run dev --prefix src/frontend` in Terminal 2.
 
 ---
 
