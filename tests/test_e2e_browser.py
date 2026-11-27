@@ -145,6 +145,13 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             docs_panel.get_by_role("button", name="Compare").click()
             docs_panel.get_by_test_id("compare-results").get_by_text("Inferred Semantic Change").first.wait_for(timeout=5000)
 
+            # 8. Verify Architecture & Graph Explorer tab
+            page.get_by_role("button", name="Architecture & Graph", exact=True).click()
+            arch_panel = page.get_by_test_id("architecture-panel")
+            arch_panel.wait_for(timeout=8000)
+            arch_panel.get_by_text("Razorpay").first.wait_for(timeout=8000)
+            arch_panel.get_by_test_id("graph-traversal-view").get_by_text("Connected Relationships").wait_for(timeout=8000)
+
             browser.close()
     finally:
         proc.terminate()

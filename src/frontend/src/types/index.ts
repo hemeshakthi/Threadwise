@@ -412,6 +412,74 @@ export interface TranslateResponse {
   preserved_original: boolean;
 }
 
+export interface GraphEntityItem {
+  id: string;
+  workspace_id: string;
+  canonical_name: string;
+  entity_type: string;
+  aliases_json: string;
+  extraction_method: string;
+  confidence: number;
+  validation_state: string;
+  status_label: string;
+  description: string | null;
+  is_user_confirmed: number;
+  occurred_at: string | null;
+}
+
+export interface GraphRelationItem {
+  id: string;
+  subject_entity_id: string;
+  subject_name: string;
+  subject_type: string;
+  predicate: string;
+  object_entity_id: string;
+  object_name: string;
+  object_type: string;
+  validation_state: string;
+  confidence: number;
+  rationale: string | null;
+  evidence_id: string;
+  occurred_at: string;
+  citation?: ResolvedCitation | null;
+}
+
+export interface GraphOverviewResponse {
+  workspace_id: string;
+  entities: GraphEntityItem[];
+  relations: GraphRelationItem[];
+  merge_candidates: Array<{
+    entity_a: { id: string; name: string };
+    entity_b: { id: string; name: string };
+    reason: string;
+  }>;
+  counts: {
+    total_entities: number;
+    total_relations: number;
+    confirmed_entities: number;
+    proposed_or_inferred_entities: number;
+    technologies_confirmed: number;
+    technologies_proposed: number;
+  };
+}
+
+export interface GraphTraversalResponse {
+  workspace_id: string;
+  root: GraphEntityItem;
+  max_depth_applied: number;
+  nodes: GraphEntityItem[];
+  edges: GraphRelationItem[];
+  mentions: ResolvedCitation[];
+}
+
+export interface MergedEntityEntry {
+  id: string;
+  canonical_name: string;
+  entity_type: string;
+  merged_into_entity_id: string;
+  parent_name: string;
+}
+
 export interface SourceVersion {
   id: string;
   source_id: string;

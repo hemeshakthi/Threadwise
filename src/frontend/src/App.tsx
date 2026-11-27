@@ -11,6 +11,7 @@ import { TasksPanel } from './components/TasksPanel';
 import { DecisionsPanel } from './components/DecisionsPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { DocumentsPanel } from './components/DocumentsPanel';
+import { ArchitecturePanel } from './components/ArchitecturePanel';
 import {
   Brain,
   FolderKanban,
@@ -22,9 +23,10 @@ import {
   GitBranch,
   Clock,
   FileText,
+  Network,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'documents' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -262,6 +264,18 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('architecture')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'architecture'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Network className="w-4 h-4" />
+                <span>Architecture & Graph</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -308,6 +322,11 @@ export const App: React.FC = () => {
                 onSourcesChanged={() => loadSources(activeWorkspace.id)}
                 onUploaded={handleUploaded}
               />
+            )}
+
+            {/* Architecture & Graph Tab */}
+            {activeTab === 'architecture' && (
+              <ArchitecturePanel workspaceId={activeWorkspace.id} />
             )}
 
             {/* Ingestion Tab */}

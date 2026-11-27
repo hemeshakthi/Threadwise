@@ -751,6 +751,23 @@ def migrate_007_phase9(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_thread_msgs_tid ON discussion_thread_messages(thread_id);")
 
 
+@migration(8, "graph_and_architecture_extensions")
+def migrate_008_phase10(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "entities", "status_label TEXT NOT NULL DEFAULT 'mentioned'")
+    _add_column_if_missing(cursor, "entities", "description TEXT")
+    _add_column_if_missing(cursor, "entities", "source_id TEXT")
+    _add_column_if_missing(cursor, "entities", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "entities", "is_user_confirmed INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "entities", "merged_into_entity_id TEXT")
+
+    _add_column_if_missing(cursor, "graph_relations", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "graph_relations", "is_user_confirmed INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "graph_relations", "rationale TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_graph_rel_ws ON graph_relations(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_graph_rel_subj ON graph_relations(subject_entity_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_graph_rel_obj ON graph_relations(object_entity_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

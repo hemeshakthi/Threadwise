@@ -22,6 +22,9 @@ import {
   ReactionsSummaryResponse,
   DiscussionThread,
   TranslateResponse,
+  GraphOverviewResponse,
+  GraphTraversalResponse,
+  MergedEntityEntry,
 } from '../types';
 
 const API_BASE = '/api';
@@ -431,6 +434,63 @@ export const api = {
   async resolveEvidence(workspaceId: string, evidenceId: string): Promise<ResolvedCitation> {
     const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/evidence/${evidenceId}`);
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load evidence citation'));
+    return res.json();
+  },
+
+  // Knowledge Graph & Technical Architecture
+  async getGraph(
+    workspaceId: string,
+    params?: { entity_type?: string; validation_state?: string; status_label?: string; search?: string }
+  ): Promise<GraphOverviewResponse> {
+    const q = new URLSearchParams();
+    if (params?.entity_type) q.set('entity_type', params.entity_type);
+    if (params?.validation_state) q.set('validation_state', params.validation_state);
+    if (params?.status_label) q.set('status_label', params.status_label);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load knowledge graph'));
+    return res.json();
+  },
+
+  async extractGraph(workspaceId: string): Promise<GraphOverviewResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph/extract?force=true`, { method: 'POST' });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Graph extraction failed'));
+    return res.json();
+  },
+
+  async traverseEntity(workspaceId: string, entityId: string, maxDepth: number = 2): Promise<GraphTraversalResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph/entities/${entityId}/traverse?max_depth=${maxDepth}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Graph traversal failed'));
+    return res.json();
+  },
+
+  async listMergedEntities(workspaceId: string): Promise<{ items: MergedEntityEntry[] }> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph/merged`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load merged entities'));
+    return res.json();
+  },
+
+  async mergeEntities(
+    workspaceId: string,
+    payload: { keep_entity_id: string; merge_entity_id: string; reason?: string }
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph/entities/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Merge failed'));
+    return res.json();
+  },
+
+  async splitEntity(workspaceId: string, entityId: string, reason?: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/graph/entities/${entityId}/split`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: reason || 'User unmerged entity' }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Split failed'));
     return res.json();
   },
 };

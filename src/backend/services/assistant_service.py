@@ -23,6 +23,7 @@ from src.backend.retrieval.lexical import LEXICAL_EQUIVALENCES, STOPWORDS
 from src.backend.retrieval.query_parser import QueryParser
 from src.backend.retrieval.router import RoutedRetriever
 from src.backend.services.document_compare_service import _detect_semantic_signals
+from src.backend.services.graph_service import GraphService
 
 COMPLETION_MARKERS = {"done", "merged", "finished", "completed", "complete", "khatam", "khatm", "ho gaya", "bought"}
 IN_PROGRESS_MARKERS = {"doing", "working", "kar raha", "chal raha", "%", "wip", "bacha hai", "baaki", "remains"}
@@ -337,16 +338,52 @@ class AssistantOrchestrator:
             "hinglish" if parsed.language in ["hinglish", "mixed"] else "en"
         )
 
-        # Handle internal not-yet-available routes transparently
-        if ret.service_status == "not_yet_available":
-            ret_fallback = RoutedRetriever.retrieve(
-                workspace_id=workspace_id,
-                question=resolved_q.replace("depends on", "").replace("dependency", ""),
-                source_ids=payload.source_ids,
-                end_date=payload.as_of_date,
-                top_k=8,
-            )
-            ret = ret_fallback
+        # Graph Traversal & Architecture enrichment for relational queries
+        graph_route_used = False
+        if ret.service_status == "not_yet_available" or any(
+            gk in resolved_q.lower()
+            for gk in ("affected", "depend", "depends", "architecture", "technology", "proposed", "confirmed in use", "mention", "contract", "worked on")
+        ):
+            if ret.service_status == "not_yet_available":
+                ret = RoutedRetriever.retrieve(
+                    workspace_id=workspace_id,
+                    question=resolved_q.replace("depends on", "").replace("dependency", ""),
+                    source_ids=payload.source_ids,
+                    end_date=payload.as_of_date,
+                    top_k=8,
+                )
+            graph_eids = GraphService.query_graph_for_question(workspace_id, resolved_q)
+            existing_eids = {c.evidence_id for c in ret.candidates if c.evidence_id}
+            for geid in graph_eids:
+                if geid in existing_eids:
+                    continue
+                cit = EvidenceRepository.resolve_citation(workspace_id, geid)
+                if cit and (not payload.source_ids or cit.source_id in payload.source_ids):
+                    ret.candidates.append(RetrievedCandidate(
+                        evidence_id=cit.evidence_id,
+                        target_type=cit.target_type,
+                        source_id=cit.source_id,
+                        source_filename=cit.source_filename,
+                        message_id=cit.message_id,
+                        block_id=cit.block_id,
+                        sender=cit.sender,
+                        occurred_at=cit.occurred_at,
+                        raw_timestamp=cit.raw_timestamp,
+                        line_start=cit.line_start,
+                        line_end=cit.line_end,
+                        page_number=cit.page_number,
+                        slide_number=cit.slide_number,
+                        sheet_name=cit.sheet_name,
+                        cell_range=cit.cell_range,
+                        heading=cit.heading,
+                        excerpt=cit.exact_excerpt,
+                        lexical_score=0.85,
+                        final_score=0.85,
+                        matched_routes=["knowledge_graph"],
+                    ))
+                    graph_route_used = True
+            if graph_route_used and "knowledge_graph" not in ret.route_plan:
+                ret.route_plan.append("knowledge_graph")
 
         # 3. Evidence Verification & Grounding Check
         q_low = resolved_q.lower()
