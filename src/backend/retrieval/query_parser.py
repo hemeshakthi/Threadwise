@@ -101,21 +101,27 @@ class QueryParser:
                 pass
 
         # 3. Single specific day: "20 October", "2 Nov", "14 November"
+        # Skip single dates preceded by target/change words ("change to 26 Nov", "due 23 Nov") so content mentions aren't mistaken for send-date filters
         single_day_pat = re.compile(
             rf"\b(\d{{1,2}})\s+({month_names_regex})(?:\s+(\d{{4}}))?\b",
             re.IGNORECASE
         )
         m = single_day_pat.search(lower)
         if m:
-            d1, mo_str, yr_str = m.groups()
-            yr = int(yr_str) if yr_str else default_year
-            mo = MONTH_MAP[mo_str.lower()]
-            try:
-                s_iso = datetime(yr, mo, int(d1), 0, 0, 0).isoformat()
-                e_iso = datetime(yr, mo, int(d1), 23, 59, 59).isoformat()
-                return DateRangeFilter(start_iso=s_iso, end_iso=e_iso, raw_expression=m.group(0))
-            except ValueError:
-                pass
+            prefix = lower[max(0, m.start() - 25):m.start()]
+            is_target_date_mention = bool(
+                re.search(r"\b(change(?:d)?\s+to|move(?:d)?\s+to|prepone(?:d)?(?:\s+to)?|postpone(?:d)?(?:\s+to)?|due(?:\s+on)?|target|deadline|until|by|before|to)\s*$", prefix)
+            )
+            if not is_target_date_mention:
+                d1, mo_str, yr_str = m.groups()
+                yr = int(yr_str) if yr_str else default_year
+                mo = MONTH_MAP[mo_str.lower()]
+                try:
+                    s_iso = datetime(yr, mo, int(d1), 0, 0, 0).isoformat()
+                    e_iso = datetime(yr, mo, int(d1), 23, 59, 59).isoformat()
+                    return DateRangeFilter(start_iso=s_iso, end_iso=e_iso, raw_expression=m.group(0))
+                except ValueError:
+                    pass
 
         # 4. Whole month mention: "in November", "November mein"
         month_only_pat = re.compile(rf"\b({month_names_regex})\b(?:\s+(\d{{4}}))?", re.IGNORECASE)

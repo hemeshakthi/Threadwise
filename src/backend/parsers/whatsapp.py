@@ -14,15 +14,16 @@ class WhatsAppParser(BaseParser):
     # Android patterns (with dash separator):
     # e.g.: 03/10/26, 9:14 PM - Sender: Message
     # or:   03/10/2026, 21:14 - Sender: Message
+    # or:   2026-04-01, 10:00 - Sender: Message
     ANDROID_PATTERN = re.compile(
-        r"^(\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\s+-\s+(.*)$"
+        r"^((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\s+-\s+(.*)$"
     )
 
     # iOS patterns (with square brackets):
     # e.g.: [03/10/26, 9:14:15 PM] Sender: Message
-    # or:   [03/10/2026, 21:14:15] Sender: Message
+    # or:   [2026-04-01, 21:14:15] Sender: Message
     IOS_PATTERN = re.compile(
-        r"^\[(\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\]\s+(.*)$"
+        r"^\[((?:\d{4}[/\.-]\d{1,2}[/\.-]\d{1,2}|\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4})),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\]\s+(.*)$"
     )
 
     # System notice markers (only matched on system lines without a clean sender prefix)
@@ -58,21 +59,23 @@ class WhatsAppParser(BaseParser):
         if len(date_parts) != 3:
             return None, True
 
-        p1, p2, year = date_parts
-        if year < 100:
-            year += 2000
-
-        is_ambiguous = (p1 <= 12 and p2 <= 12 and p1 != p2)
-
-        if is_day_first:
-            day, month = p1, p2
+        p1, p2, p3 = date_parts
+        if p1 >= 1000:
+            # ISO format: YYYY/MM/DD
+            year, month, day = p1, p2, p3
+            is_ambiguous = False
         else:
-            month, day = p1, p2
+            year = p3 + 2000 if p3 < 100 else p3
+            is_ambiguous = (p1 <= 12 and p2 <= 12 and p1 != p2)
+            if is_day_first:
+                day, month = p1, p2
+            else:
+                month, day = p1, p2
 
-        if not (1 <= month <= 12 and 1 <= day <= 31):
-            day, month = month, day
             if not (1 <= month <= 12 and 1 <= day <= 31):
-                return None, True
+                day, month = month, day
+                if not (1 <= month <= 12 and 1 <= day <= 31):
+                    return None, True
 
         has_seconds = (time_str.count(":") == 2)
         try:
@@ -101,6 +104,8 @@ class WhatsAppParser(BaseParser):
                 parts = [int(p) for p in d_str.split("/") if p.isdigit()]
                 if len(parts) >= 2:
                     p1, p2 = parts[0], parts[1]
+                    if p1 >= 1000:
+                        return False, False  # ISO YYYY-MM-DD is never ambiguous
                     if p1 > 12:
                         return True, False  # Definitely DD/MM
                     if p2 > 12:

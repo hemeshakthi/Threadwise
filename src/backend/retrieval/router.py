@@ -268,8 +268,15 @@ class RoutedRetriever:
         lexical_candidates = LexicalRetriever.retrieve(workspace_id, parsed, top_k=max(top_k * 2, 20))
         timing.lexical_ms = round((time.perf_counter() - t0) * 1000, 3)
 
-        # 4. Multilingual Dense Route (skipped for pure exact quoted-phrase lookups)
-        if enable_dense and parsed.intent != QueryIntent.LEXICAL_EXACT:
+        # 4. Multilingual Dense Route (skipped for exact quoted-phrase lookups or confident structured English state hits)
+        structured_fast_path = (
+            parsed.intent == QueryIntent.STRUCTURED_STATE
+            and parsed.language == "en"
+            and not parsed.needs_reranking
+            and len(structured_hits) >= 1
+            and len(lexical_candidates) >= 2
+        )
+        if enable_dense and parsed.intent != QueryIntent.LEXICAL_EXACT and not structured_fast_path:
             route_plan.append(f"dense_{embedder.model_name}")
             t0 = time.perf_counter()
             dense_candidates = DenseRetriever.retrieve(workspace_id, parsed, top_k=max(top_k * 2, 20), embedder=embedder)

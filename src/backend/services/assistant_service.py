@@ -348,11 +348,62 @@ class AssistantOrchestrator:
             ret = ret_fallback
 
         # 3. Evidence Verification & Grounding Check
+        q_low = resolved_q.lower()
         core_topics = cls._extract_core_topic_tokens(parsed)
-        aspect_modifiers = {"decision", "decided", "decide", "status", "progress", "owner", "owns", "responsible", "finish", "finished", "completed", "done", "latest", "current", "actually", "successfully", "happen", "happened", "changed", "change", "anyone", "working", "assigned", "unassigned", "about", "detail", "details", "mean", "did", "now", "context", "earlier", "original"}
+        aspect_modifiers = {
+            "decision", "decided", "decide", "status", "progress", "owner", "owns", "responsible",
+            "finish", "finished", "completed", "done", "latest", "current", "actually", "successfully",
+            "happen", "happened", "changed", "change", "anyone", "working", "assigned", "unassigned",
+            "about", "detail", "details", "mean", "did", "now", "context", "earlier", "original",
+            "method", "finally", "took", "afterwards", "initially", "worked", "using", "over",
+            "right", "platform", "tool", "which", "compare", "proposal", "choice", "agreed", "upon",
+            "scene", "submit", "look", "like", "describe", "inside", "shown",
+        }
         subject_topics = [t for t in core_topics if t not in aspect_modifiers]
         expanded_subjects = cls._expand_token_set(subject_topics)
         expanded_core = cls._expand_token_set(core_topics)
+
+        # Visual-media check: asking to inspect contents of omitted media attachments
+        visual_nouns = {"screenshot", "screenshots", "image", "images", "photo", "photos", "diagram", "picture", "pictures"}
+        visual_intent_verbs = {"inside", "shown", "show", "describe", "look", "looks", "read", "written", "see"}
+        q_tokens = set(re.findall(r"[a-zA-Z0-9_]+", q_low))
+        is_visual_content_query = bool(q_tokens.intersection(visual_nouns)) and bool(q_tokens.intersection(visual_intent_verbs))
+        if is_visual_content_query:
+            with get_db() as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT COUNT(*) FROM messages WHERE workspace_id = ? AND is_media = 1",
+                    (workspace_id,),
+                )
+                has_media_placeholders = cur.fetchone()[0] > 0
+            if has_media_placeholders:
+                related_cits = [
+                    cit for c in ret.candidates
+                    if c.evidence_id and (cit := EvidenceRepository.resolve_citation(workspace_id, c.evidence_id))
+                ][:3]
+                ans_text = (
+                    "The chat doesn't say — visual media (screenshots/images/diagrams) are stored only as "
+                    "<Media omitted> placeholders in the text export, so their visual contents cannot be read."
+                ) if target_lang != "hinglish" else (
+                    "Chat mein images/screenshots '<Media omitted>' ke roop mein hain, isliye unke andar ka visual content nahi dekha ja sakta."
+                )
+                return cls._persist_turn_and_answer(
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    question=payload.question,
+                    resolved_question=resolved_q,
+                    answer_text=ans_text,
+                    result_status=AnswerStatus.NOT_FOUND,
+                    language=target_lang,
+                    confidence=0.0,
+                    route_used=ret.route_plan,
+                    claims=[],
+                    citations=[],
+                    missing_information=["Media attachments are <Media omitted> in chat export and cannot be inspected visually."],
+                    related_context=related_cits,
+                    as_of_date=payload.as_of_date,
+                    clarification_needed=False,
+                )
 
         verified_candidates: list[RetrievedCandidate] = []
         weak_related: list[RetrievedCandidate] = []
@@ -367,7 +418,7 @@ class AssistantOrchestrator:
             elif not core_topics:
                 verified_candidates.append(c)
             elif subject_topics:
-                # Require matching at least one primary subject token (or high dense score) so generic modifiers like 'final' don't match unrelated dates
+                # Require matching at least one primary subject token cleanly (or high dense score on non-attribute queries)
                 if subject_overlap or c.dense_score >= 0.48:
                     verified_candidates.append(c)
                 else:
@@ -392,7 +443,19 @@ class AssistantOrchestrator:
                 if not tok_exp.intersection(combined_tokens) and tok not in combined_text:
                     unmatched_specifics.append(tok)
 
-        if not verified_candidates or (subject_topics and len(unmatched_specifics) == len(subject_topics)):
+        unanswerable_attr_nouns = {"github", "repository", "repo", "url", "salary", "phone", "email", "password", "address", "age", "budget", "pricing", "paying", "cost", "home"}
+        missing_concrete_attr = any(tok in unanswerable_attr_nouns for tok in unmatched_specifics)
+        only_project_or_single_weak_match = (
+            len(subject_topics) >= 2
+            and len(unmatched_specifics) >= len(subject_topics) - 1
+            and missing_concrete_attr
+        )
+
+        if (
+            not verified_candidates
+            or (subject_topics and len(unmatched_specifics) == len(subject_topics))
+            or only_project_or_single_weak_match
+        ):
             if target_lang == "hinglish":
                 ans_text = "Chat ya uploaded project sources mein iske baare mein nahi bataya gaya hai (the chat doesn't say)."
             else:
@@ -450,15 +513,41 @@ class AssistantOrchestrator:
             result_status = AnswerStatus.PARTIAL
             missing_info.append("The chat records a target/plan or pending status, but does not confirm final completion.")
 
-        # Select primary latest and earlier items
-        if parsed.intent == QueryIntent.DECISION_HISTORY and decision_cands:
-            latest_item = decision_cands[-1]
-            earlier_item = decision_cands[0] if decision_cands[0].message_id != latest_item.message_id else (verified_candidates[0] if verified_candidates[0].message_id != latest_item.message_id else None)
-            ordered_for_claims = [latest_item] + [c for c in reversed(latest_cands) if c.message_id != latest_item.message_id]
+        # Rank primary pool by subject-token coverage so dense-only tangential neighbors don't eclipse exact chronological updates
+        def _subj_hits(cand: RetrievedCandidate) -> int:
+            if not expanded_subjects:
+                return 0
+            toks = set(re.findall(r"[a-zA-Z0-9_]+", cand.excerpt.lower()))
+            return len(expanded_subjects.intersection(toks))
+
+        if subject_topics and parsed.intent != QueryIntent.TIMELINE and not parsed.date_range:
+            subject_matched = [c for c in verified_candidates if _subj_hits(c) > 0]
+            if subject_matched:
+                # Prefer concrete statements over pure agenda prompts unless only agenda lines exist
+                non_agenda = [c for c in subject_matched if "agenda:" not in c.excerpt.lower()]
+                primary_pool = non_agenda if non_agenda else subject_matched
+            else:
+                primary_pool = verified_candidates
         else:
-            latest_item = verified_candidates[-1]
-            earlier_item = verified_candidates[0] if len(verified_candidates) > 1 and verified_candidates[0].message_id != latest_item.message_id else None
-            ordered_for_claims = list(reversed(latest_cands))
+            primary_pool = verified_candidates
+
+        # Select primary latest and earlier items
+        primary_decision_cands = [c for c in decision_cands if c in primary_pool] or decision_cands
+        if parsed.intent == QueryIntent.DECISION_HISTORY and primary_decision_cands:
+            latest_item = primary_decision_cands[-1]
+            earlier_item = (
+                primary_decision_cands[0]
+                if primary_decision_cands[0].message_id != latest_item.message_id
+                else (primary_pool[0] if primary_pool[0].message_id != latest_item.message_id else None)
+            )
+            ordered_for_claims = [latest_item] + [c for c in reversed(primary_pool[-5:]) if c.message_id != latest_item.message_id]
+        else:
+            latest_item = primary_pool[-1]
+            earlier_pool = [c for c in primary_pool if c.message_id != latest_item.message_id]
+            earlier_item = earlier_pool[0] if earlier_pool else (
+                verified_candidates[0] if verified_candidates[0].message_id != latest_item.message_id else None
+            )
+            ordered_for_claims = list(reversed(primary_pool[-5:]))
             if has_reversal and earlier_item and earlier_item not in ordered_for_claims:
                 ordered_for_claims.append(earlier_item)
 
@@ -467,7 +556,7 @@ class AssistantOrchestrator:
                 continue
             ep_state = cls._classify_epistemic_state(c.excerpt)
             who = c.sender or c.source_filename
-            when = c.raw_timestamp or f"Line {c.line_start}"
+            when = c.raw_timestamp or (f"Line {c.line_start}" if c.line_start else "Source record")
             claim_str = f"[{who}, {when}]: \"{c.excerpt}\""
             claims.append(AnswerClaim(
                 claim_text=claim_str,
@@ -488,7 +577,7 @@ class AssistantOrchestrator:
             ans_text = llm_text
         else:
             latest_who = latest_item.sender or latest_item.source_filename
-            latest_when = latest_item.raw_timestamp or f"Line {latest_item.line_start}"
+            latest_when = latest_item.raw_timestamp or (f"Line {latest_item.line_start}" if latest_item.line_start else "Source record")
 
             if target_lang == "hinglish":
                 parts: list[str] = []
@@ -497,7 +586,7 @@ class AssistantOrchestrator:
                 parts.append(f"Latest update ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
                 if earlier_item:
                     f_who = earlier_item.sender or earlier_item.source_filename
-                    f_when = earlier_item.raw_timestamp or f"Line {earlier_item.line_start}"
+                    f_when = earlier_item.raw_timestamp or (f"Line {earlier_item.line_start}" if earlier_item.line_start else "Source record")
                     parts.append(f"Isse pehle ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
                 if missing_info:
                     parts.append(f"Missing/Unconfirmed: {'; '.join(missing_info)}")
@@ -509,7 +598,7 @@ class AssistantOrchestrator:
                 parts.append(f"Latest recorded evidence ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
                 if earlier_item:
                     f_who = earlier_item.sender or earlier_item.source_filename
-                    f_when = earlier_item.raw_timestamp or f"Line {earlier_item.line_start}"
+                    f_when = earlier_item.raw_timestamp or (f"Line {earlier_item.line_start}" if earlier_item.line_start else "Source record")
                     parts.append(f"Earlier context ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
                 if missing_info:
                     parts.append(f"Unconfirmed / Missing: {'; '.join(missing_info)}")

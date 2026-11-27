@@ -22,8 +22,8 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
     proc = subprocess.Popen(
         [sys.executable, "run.py", "--serve", "--host", "127.0.0.1", "--port", str(port)],
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
 
     base_url = f"http://127.0.0.1:{port}"
@@ -78,6 +78,7 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             citations.first.click()
             modal = page.get_by_test_id("evidence-modal")
             modal.wait_for(timeout=5000)
+            modal.get_by_text("L71").wait_for(timeout=8000)
             modal_text = modal.inner_text()
             assert "VERIFIED SOURCE EVIDENCE" in modal_text.upper()
             assert "team_chat.txt" in modal_text
