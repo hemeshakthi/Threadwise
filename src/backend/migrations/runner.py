@@ -768,6 +768,65 @@ def migrate_008_phase10(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_graph_rel_obj ON graph_relations(object_entity_id);")
 
 
+@migration(9, "dependencies_milestones_and_workload")
+def migrate_009_phase11(cursor: sqlite3.Cursor):
+    # Extend dependency_edges for explicit vs inferred distinction, user review, and soft removal
+    _add_column_if_missing(cursor, "dependency_edges", "is_inferred INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "dependency_edges", "is_user_confirmed INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "dependency_edges", "is_removed INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "dependency_edges", "removed_reason TEXT")
+    _add_column_if_missing(cursor, "dependency_edges", "source_version_id TEXT")
+    _add_column_if_missing(cursor, "dependency_edges", "module_name TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dep_edges_ws ON dependency_edges(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dep_edges_from ON dependency_edges(from_task_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dep_edges_to ON dependency_edges(to_task_id);")
+
+    # Extend milestones for logical milestone grouping, deliverables, status notes, and version tracking
+    _add_column_if_missing(cursor, "milestones", "milestone_key TEXT")
+    _add_column_if_missing(cursor, "milestones", "expected_deliverables TEXT")
+    _add_column_if_missing(cursor, "milestones", "status_note TEXT")
+    _add_column_if_missing(cursor, "milestones", "superseded_by_event_id TEXT")
+    _add_column_if_missing(cursor, "milestones", "source_version_id TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_milestones_ws ON milestones(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_milestones_key ON milestones(workspace_id, milestone_key);")
+
+    # Append-only milestone_events table for chronological target/actual date and status history
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS milestone_events (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        milestone_id TEXT NOT NULL,
+        milestone_key TEXT NOT NULL,
+        event_type TEXT NOT NULL, -- PLANNED, DATE_CHANGED, CONFIRMED, DELIVERABLE_UPDATED, COMPLETION_CLAIMED, COMPLETED, BLOCKED, AT_RISK, USER_CORRECTED
+        title TEXT NOT NULL,
+        target_date_raw TEXT,
+        target_date_iso TEXT,
+        actual_date_iso TEXT,
+        expected_deliverables TEXT,
+        status_value TEXT NOT NULL,
+        note TEXT,
+        actor TEXT,
+        occurred_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        extraction_method TEXT NOT NULL DEFAULT 'deterministic_rule',
+        confidence REAL NOT NULL DEFAULT 1.0,
+        validation_state TEXT NOT NULL DEFAULT 'validated',
+        is_user_confirmed INTEGER NOT NULL DEFAULT 0,
+        source_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+        FOREIGN KEY (milestone_id) REFERENCES milestones(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+        FOREIGN KEY (evidence_id) REFERENCES evidence_references(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_milestone_events_ws ON milestone_events(workspace_id, milestone_id);")
+
+    # Optional module & explicit effort metadata on tasks (effort defaults NULL => 'effort unknown')
+    _add_column_if_missing(cursor, "tasks", "module_name TEXT")
+    _add_column_if_missing(cursor, "tasks", "effort_label TEXT")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

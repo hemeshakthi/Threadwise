@@ -13,6 +13,7 @@ from src.backend.models.canonical import (
 )
 from src.backend.repositories.canonical_repo import CanonicalRepository
 from src.backend.repositories.evidence_repo import EvidenceRepository
+from src.backend.services.execution_service import ExecutionService
 from src.backend.services.extraction_service import ExtractionService
 from src.backend.services.ingestion_service import IngestionService
 from src.backend.services.workspace_service import WorkspaceService
@@ -135,19 +136,13 @@ def list_audit_events(workspace_id: str):
     return CanonicalRepository.list_audit_events(workspace_id)
 
 @router.get("/milestones")
-def list_milestones(workspace_id: str):
+def list_milestones(
+    workspace_id: str,
+    as_of_date: str | None = Query(None),
+    status: str | None = Query(None),
+):
     _require_workspace(workspace_id)
-    with get_db() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT * FROM milestones WHERE workspace_id = ? ORDER BY occurred_at DESC",
-            (workspace_id,)
-        )
-        rows = [dict(r) for r in cursor.fetchall()]
-    for r in rows:
-        cit = EvidenceRepository.resolve_citation(workspace_id, r["evidence_id"])
-        r["citation"] = cit.model_dump() if cit else None
-    return rows
+    return ExecutionService.list_milestones(workspace_id, as_of_date=as_of_date, status=status)
 
 @router.get("/timeline")
 def get_timeline(
@@ -238,7 +233,7 @@ def get_workspace_overview(workspace_id: str):
     owners = ExtractionService.get_owner_summaries(workspace_id)
     unresolved = ExtractionService.get_unresolved_items(workspace_id)
     sources = IngestionService.list_sources(workspace_id)
-    milestones = list_milestones(workspace_id)
+    milestones = ExecutionService.list_milestones(workspace_id)
 
     confirmed_decisions = [d.model_dump() for d in decisions if d.current_status == "confirmed"]
     superseded_decisions = [d.model_dump() for d in decisions if d.current_status == "superseded"]

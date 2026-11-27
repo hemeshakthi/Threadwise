@@ -152,6 +152,23 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             arch_panel.get_by_text("Razorpay").first.wait_for(timeout=8000)
             arch_panel.get_by_test_id("graph-traversal-view").get_by_text("Connected Relationships").wait_for(timeout=8000)
 
+            # 9. Verify Phase 11 Dependencies, Milestones, and Team Workload tabs
+            page.get_by_role("button", name="Dependencies", exact=True).click()
+            dep_panel = page.get_by_test_id("dependencies-panel")
+            dep_panel.wait_for(timeout=8000)
+            assert "Task Dependency Mapping" in dep_panel.inner_text()
+
+            page.get_by_role("button", name="Milestones", exact=True).click()
+            ms_panel = page.get_by_test_id("milestones-panel")
+            ms_panel.wait_for(timeout=8000)
+            ms_panel.get_by_text("Demo Day").first.wait_for(timeout=8000)
+
+            page.get_by_role("button", name="Team Workload", exact=True).click()
+            wl_panel = page.get_by_test_id("workload-panel")
+            wl_panel.wait_for(timeout=8000)
+            wl_panel.get_by_text("effort unknown").first.wait_for(timeout=8000)
+            assert "No productivity" in wl_panel.inner_text() or "productivity" in wl_panel.inner_text().lower()
+
             browser.close()
     finally:
         proc.terminate()

@@ -571,3 +571,154 @@ export interface VersionComparisonResponse {
     semantic_signals: string[];
   }>;
 }
+
+// Phase 11 — Dependencies, Milestones & Team Responsibility / Workload
+export interface DependencyEdgeItem {
+  id: string;
+  workspace_id: string;
+  from_task_id: string;
+  to_task_id: string;
+  upstream_task_id: string;
+  downstream_task_id: string;
+  from_task_title: string;
+  from_task_status: string;
+  from_task_owner: string | null;
+  from_module: string | null;
+  to_task_title: string;
+  to_task_status: string;
+  to_task_owner: string | null;
+  to_module: string | null;
+  dependency_type: string;
+  rationale: string | null;
+  occurred_at: string;
+  confidence: number;
+  validation_state: string;
+  is_inferred: boolean;
+  is_user_confirmed: boolean;
+  is_removed: boolean;
+  removed_reason?: string | null;
+  module_name?: string | null;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+}
+
+export interface DependencyChainNode {
+  task_id: string;
+  title: string;
+  current_status: string;
+  owner_name: string | null;
+  depth: number;
+  edge_id: string;
+  dependency_type: string;
+  is_inferred: boolean;
+  evidence_id: string;
+}
+
+export interface DependencyCycleWarning {
+  task_ids: string[];
+  task_titles: string[];
+  edge_ids: string[];
+  message: string;
+}
+
+export interface DependenciesOverviewResponse {
+  workspace_id: string;
+  edges: DependencyEdgeItem[];
+  tasks: Array<{
+    id: string;
+    title: string;
+    current_status: string;
+    current_owner_name: string | null;
+    module_name?: string | null;
+  }>;
+  cycles: DependencyCycleWarning[];
+  has_cycles: boolean;
+  chains: Record<string, {
+    task_id: string;
+    task_title: string;
+    upstream_blockers: DependencyChainNode[];
+    downstream_affected: DependencyChainNode[];
+  }>;
+  counts: {
+    total_active_edges: number;
+    explicit_edges: number;
+    inferred_edges: number;
+    user_confirmed_edges: number;
+    cycle_count: number;
+  };
+  empty_state_note: string | null;
+}
+
+export interface MilestoneHistoryEvent {
+  id: string;
+  event_type: string;
+  title: string;
+  target_date_raw: string | null;
+  target_date_iso: string | null;
+  actual_date_iso: string | null;
+  expected_deliverables: string | null;
+  status_value: string;
+  note: string | null;
+  actor: string | null;
+  occurred_at: string;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+}
+
+export interface MilestoneDetailItem {
+  id: string;
+  workspace_id: string;
+  title: string;
+  milestone_key: string | null;
+  target_date_raw: string | null;
+  target_date_iso: string | null;
+  actual_date_iso: string | null;
+  expected_deliverables: string | null;
+  status: string;
+  raw_status: string;
+  effective_status: string;
+  target_date_passed: boolean;
+  status_note: string | null;
+  occurred_at: string;
+  is_user_confirmed: boolean;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+  history: MilestoneHistoryEvent[];
+}
+
+export interface WorkloadOwnerRow {
+  owner_name: string;
+  is_unassigned_bucket: boolean;
+  total_tasks: number;
+  open_tasks_count: number;
+  assigned_count: number;
+  in_progress_count: number;
+  blocked_count: number;
+  completed_count: number;
+  completion_unconfirmed_count: number;
+  proposed_count: number;
+  conflicting_count: number;
+  effort_summary: string;
+  tasks: Array<TaskProjection & { module_name: string; effort_label: string; has_upstream_blocker: boolean }>;
+}
+
+export interface WorkloadAnalysisResponse {
+  workspace_id: string;
+  owners_distribution: WorkloadOwnerRow[];
+  most_open_tasks_owner: WorkloadOwnerRow | null;
+  unassigned_tasks: Array<TaskProjection & { module_name: string; effort_label: string; has_upstream_blocker: boolean }>;
+  conflicting_tasks: Array<TaskProjection & { module_name: string; effort_label: string; has_upstream_blocker: boolean }>;
+  blocked_tasks: Array<TaskProjection & { module_name: string; effort_label: string; has_upstream_blocker: boolean }>;
+  filters_available: {
+    owners: string[];
+    modules: string[];
+  };
+  totals: {
+    total_tasks: number;
+    explicitly_assigned_open: number;
+    unassigned: number;
+    conflicting: number;
+    blocked: number;
+  };
+  methodology_note: string;
+}

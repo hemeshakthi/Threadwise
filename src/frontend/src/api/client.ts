@@ -25,6 +25,9 @@ import {
   GraphOverviewResponse,
   GraphTraversalResponse,
   MergedEntityEntry,
+  DependenciesOverviewResponse,
+  MilestoneDetailItem,
+  WorkloadAnalysisResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -491,6 +494,86 @@ export const api = {
       body: JSON.stringify({ reason: reason || 'User unmerged entity' }),
     });
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Split failed'));
+    return res.json();
+  },
+
+  // Phase 11 — Dependencies, Milestones & Team Workload
+  async getDependencies(
+    workspaceId: string,
+    params?: { task_id?: string; dependency_type?: string; include_inferred?: boolean; include_removed?: boolean; module?: string }
+  ): Promise<DependenciesOverviewResponse> {
+    const q = new URLSearchParams();
+    if (params?.task_id) q.set('task_id', params.task_id);
+    if (params?.dependency_type) q.set('dependency_type', params.dependency_type);
+    if (params?.include_inferred !== undefined) q.set('include_inferred', String(params.include_inferred));
+    if (params?.include_removed !== undefined) q.set('include_removed', String(params.include_removed));
+    if (params?.module) q.set('module', params.module);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/dependencies${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load dependencies'));
+    return res.json();
+  },
+
+  async extractDependencies(workspaceId: string): Promise<DependenciesOverviewResponse> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/dependencies/extract`, { method: 'POST' });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Dependency extraction failed'));
+    return res.json();
+  },
+
+  async reviewDependency(
+    workspaceId: string,
+    edgeId: string,
+    payload: { action: 'confirm' | 'correct' | 'remove' | 'restore'; dependency_type?: string; swap_direction?: boolean; rationale?: string; reason?: string }
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/dependencies/${edgeId}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Dependency review failed'));
+    return res.json();
+  },
+
+  async getMilestonesDetailed(
+    workspaceId: string,
+    params?: { as_of_date?: string; status?: string }
+  ): Promise<MilestoneDetailItem[]> {
+    const q = new URLSearchParams();
+    if (params?.as_of_date) q.set('as_of_date', params.as_of_date);
+    if (params?.status) q.set('status', params.status);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/milestones${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load milestones'));
+    return res.json();
+  },
+
+  async correctMilestone(
+    workspaceId: string,
+    milestoneId: string,
+    payload: { status_value: string; target_date_iso?: string | null; actual_date_iso?: string | null; expected_deliverables?: string | null; reason?: string }
+  ): Promise<MilestoneDetailItem> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/milestones/${milestoneId}/correct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Milestone correction failed'));
+    return res.json();
+  },
+
+  async getWorkload(
+    workspaceId: string,
+    params?: { start_date?: string; end_date?: string; owner?: string; status?: string; module?: string }
+  ): Promise<WorkloadAnalysisResponse> {
+    const q = new URLSearchParams();
+    if (params?.start_date) q.set('start_date', params.start_date);
+    if (params?.end_date) q.set('end_date', params.end_date);
+    if (params?.owner) q.set('owner', params.owner);
+    if (params?.status) q.set('status', params.status);
+    if (params?.module) q.set('module', params.module);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/workload${qs}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load workload analysis'));
     return res.json();
   },
 };

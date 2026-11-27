@@ -23,6 +23,7 @@ from src.backend.retrieval.lexical import LEXICAL_EQUIVALENCES, STOPWORDS
 from src.backend.retrieval.query_parser import QueryParser
 from src.backend.retrieval.router import RoutedRetriever
 from src.backend.services.document_compare_service import _detect_semantic_signals
+from src.backend.services.execution_service import ExecutionService
 from src.backend.services.graph_service import GraphService
 
 COMPLETION_MARKERS = {"done", "merged", "finished", "completed", "complete", "khatam", "khatm", "ho gaya", "bought"}
@@ -337,6 +338,46 @@ class AssistantOrchestrator:
         target_lang = payload.language_preference if payload.language_preference != "auto" else (
             "hinglish" if parsed.language in ["hinglish", "mixed"] else "en"
         )
+
+        # Phase 11 Execution Intelligence fast-path for dependencies, next milestone, workload & unassigned queries
+        exec_res = ExecutionService.query_execution_for_question(workspace_id, resolved_q)
+        if exec_res is not None:
+            if exec_res["found"] and exec_res["evidence_ids"]:
+                exec_cits = [
+                    cit for eid in exec_res["evidence_ids"]
+                    if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
+                    and (not payload.source_ids or cit.source_id in payload.source_ids)
+                ]
+                if exec_cits:
+                    exec_claims = [
+                        AnswerClaim(
+                            claim_text=f"[{c.sender or c.source_filename}, {c.raw_timestamp or c.occurred_at}]: \"{c.exact_excerpt}\"",
+                            evidence_ids=[c.evidence_id],
+                            epistemic_status="confirmed",
+                        )
+                        for c in exec_cits[:6]
+                    ]
+                    ans_text = exec_res["summary"]
+                    if target_lang == "hinglish":
+                        ans_text = f"Recorded project evidence ke hisaab se:\n{ans_text}"
+                    routes = list(dict.fromkeys(["execution_intelligence"] + ret.route_plan))
+                    return cls._persist_turn_and_answer(
+                        workspace_id=workspace_id,
+                        session_id=session_id,
+                        question=payload.question,
+                        resolved_question=resolved_q,
+                        answer_text=ans_text,
+                        result_status=AnswerStatus.SUPPORTED,
+                        language=target_lang,
+                        confidence=0.92,
+                        route_used=routes,
+                        claims=exec_claims,
+                        citations=exec_cits,
+                        missing_information=[],
+                        related_context=[],
+                        as_of_date=payload.as_of_date,
+                        clarification_needed=needs_clarif,
+                    )
 
         # Graph Traversal & Architecture enrichment for relational queries
         graph_route_used = False

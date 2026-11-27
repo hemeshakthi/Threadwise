@@ -12,6 +12,9 @@ import { DecisionsPanel } from './components/DecisionsPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { DocumentsPanel } from './components/DocumentsPanel';
 import { ArchitecturePanel } from './components/ArchitecturePanel';
+import { DependenciesPanel } from './components/DependenciesPanel';
+import { MilestonesPanel } from './components/MilestonesPanel';
+import { WorkloadPanel } from './components/WorkloadPanel';
 import {
   Brain,
   FolderKanban,
@@ -24,9 +27,12 @@ import {
   Clock,
   FileText,
   Network,
+  GitFork,
+  Flag,
+  Users,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'dependencies' | 'milestones' | 'workload' | 'timeline' | 'documents' | 'architecture' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -276,6 +282,42 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('dependencies')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'dependencies'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <GitFork className="w-4 h-4" />
+                <span>Dependencies</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('milestones')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'milestones'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Flag className="w-4 h-4" />
+                <span>Milestones</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('workload')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'workload'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>Team Workload</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -327,6 +369,21 @@ export const App: React.FC = () => {
             {/* Architecture & Graph Tab */}
             {activeTab === 'architecture' && (
               <ArchitecturePanel workspaceId={activeWorkspace.id} />
+            )}
+
+            {/* Dependencies Tab */}
+            {activeTab === 'dependencies' && (
+              <DependenciesPanel workspaceId={activeWorkspace.id} />
+            )}
+
+            {/* Milestones Tab */}
+            {activeTab === 'milestones' && (
+              <MilestonesPanel workspaceId={activeWorkspace.id} />
+            )}
+
+            {/* Team Workload Tab */}
+            {activeTab === 'workload' && (
+              <WorkloadPanel workspaceId={activeWorkspace.id} />
             )}
 
             {/* Ingestion Tab */}
