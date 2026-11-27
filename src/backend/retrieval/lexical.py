@@ -188,7 +188,7 @@ class LexicalRetriever:
                         f"""
                         SELECT
                             b.id AS block_id, b.source_id, s.filename AS source_filename,
-                            b.page_number, b.slide_number, b.sheet_name, b.heading,
+                            b.page_number, b.slide_number, b.sheet_name, b.cell_range, b.heading,
                             b.content, bm25(fts_document_blocks) AS bm25_rank
                         FROM fts_document_blocks
                         JOIN document_blocks b ON b.id = fts_document_blocks.block_id
@@ -210,6 +210,7 @@ class LexicalRetriever:
                             page_number=r["page_number"],
                             slide_number=r["slide_number"],
                             sheet_name=r["sheet_name"],
+                            cell_range=r["cell_range"],
                             heading=r["heading"],
                             excerpt=r["content"],
                             lexical_score=round(norm_score, 4),

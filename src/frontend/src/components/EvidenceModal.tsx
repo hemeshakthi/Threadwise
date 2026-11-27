@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ResolvedCitation, ChatMessage } from '../types';
+import { ResolvedCitation, ChatMessage, DocumentBlockItem } from '../types';
 import { api } from '../api/client';
 import { X, FileText, Clock, User, MapPin, Loader2 } from 'lucide-react';
 
@@ -11,10 +11,13 @@ interface Props {
 
 export const EvidenceModal: React.FC<Props> = ({ workspaceId, citation, onClose }) => {
   const [contextMessages, setContextMessages] = useState<ChatMessage[]>([]);
+  const [contextBlocks, setContextBlocks] = useState<DocumentBlockItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setContextMessages([]);
+    setContextBlocks([]);
     if (citation.target_type === 'message' && citation.line_start) {
       setLoading(true);
       const offset = Math.max(0, citation.line_start - 15);
@@ -22,6 +25,13 @@ export const EvidenceModal: React.FC<Props> = ({ workspaceId, citation, onClose 
         .getSourceMessages(workspaceId, citation.source_id, 25, offset)
         .then((res) => setContextMessages(res.messages))
         .catch((err: any) => setError(err.message || 'Failed to load context'))
+        .finally(() => setLoading(false));
+    } else if (citation.target_type === 'document_block') {
+      setLoading(true);
+      api
+        .getSourceBlocks(workspaceId, citation.source_id, 50, 0)
+        .then((res) => setContextBlocks(res.blocks))
+        .catch((err: any) => setError(err.message || 'Failed to load document blocks'))
         .finally(() => setLoading(false));
     }
   }, [workspaceId, citation]);
@@ -125,6 +135,32 @@ export const EvidenceModal: React.FC<Props> = ({ workspaceId, citation, onClose 
                     <span className="font-semibold text-emerald-300 mr-1.5">{m.sender}:</span>
                   )}
                   <span className="text-slate-200 whitespace-pre-wrap">{m.content}</span>
+                </div>
+              );
+            })
+          ) : contextBlocks.length > 0 ? (
+            contextBlocks.map((b) => {
+              const isTarget = b.id === citation.block_id;
+              return (
+                <div
+                  key={b.id}
+                  className={`p-2.5 rounded-lg border text-xs transition ${
+                    isTarget
+                      ? 'bg-emerald-950/60 border-emerald-500 ring-1 ring-emerald-500/40'
+                      : 'bg-slate-800/50 border-slate-700/50 opacity-85'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between text-[10px] text-teal-300 mb-1">
+                    <span className="font-mono">
+                      {b.page_number ? `Page ${b.page_number} ` : ''}
+                      {b.slide_number ? `Slide ${b.slide_number} ` : ''}
+                      {b.sheet_name ? `Sheet ${b.sheet_name} ` : ''}
+                      {b.cell_range ? `${b.cell_range} ` : ''}
+                      {b.heading ? `• ${b.heading}` : ''}
+                    </span>
+                    <span className="text-slate-400 uppercase">{b.block_type}</span>
+                  </div>
+                  <p className="text-slate-200 whitespace-pre-wrap">{b.content}</p>
                 </div>
               );
             })

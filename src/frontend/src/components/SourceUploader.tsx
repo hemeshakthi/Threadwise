@@ -14,10 +14,19 @@ export const SourceUploader: React.FC<Props> = ({ workspaceId, onUploaded }) => 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const supportedExtensions = ['.txt', '.zip', '.pdf', '.docx', '.pptx', '.xlsx', '.csv', '.md'];
+  const supportedExtensions = [
+    '.txt', '.zip', '.pdf', '.docx', '.pptx', '.xlsx', '.csv', '.md', '.markdown',
+    '.json', '.png', '.jpg', '.jpeg', '.webp',
+    '.mp3', '.wav', '.m4a', '.ogg', '.mp4', '.webm',
+  ];
 
   const handleFile = async (file: File) => {
     setErrorMessage(null);
+
+    if (file.size === 0) {
+      setErrorMessage('File is empty (0 bytes) and cannot be indexed.');
+      return;
+    }
 
     // Validate size (50MB)
     if (file.size > 50 * 1024 * 1024) {
@@ -73,7 +82,9 @@ export const SourceUploader: React.FC<Props> = ({ workspaceId, onUploaded }) => 
           ref={fileInputRef}
           onChange={(e) => {
             if (e.target.files && e.target.files.length > 0) {
-              handleFile(e.target.files[0]);
+              const f = e.target.files[0];
+              e.target.value = '';
+              handleFile(f);
             }
           }}
           className="hidden"
@@ -100,20 +111,20 @@ export const SourceUploader: React.FC<Props> = ({ workspaceId, onUploaded }) => 
                 Click to upload or drag & drop project files
               </p>
               <p className="text-xs text-slate-400 max-w-md">
-                WhatsApp exports (.txt/.zip), PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), CSV, Markdown
+                WhatsApp exports (.txt/.zip), PDF, DOCX, PPTX, XLSX, CSV, Markdown, JSON, Images (PNG/JPG/WebP), Audio/Video
               </p>
               <div className="flex flex-wrap justify-center gap-1.5 mt-2">
                 <span className="text-[10px] bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-emerald-400 font-mono">
                   WhatsApp TXT/ZIP
                 </span>
                 <span className="text-[10px] bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-slate-300 font-mono">
-                  PDF / DOCX
+                  PDF / DOCX / PPTX
                 </span>
                 <span className="text-[10px] bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-slate-300 font-mono">
-                  XLSX / CSV
+                  XLSX / CSV / JSON
                 </span>
                 <span className="text-[10px] bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-slate-300 font-mono">
-                  Markdown
+                  MD / Images / Media
                 </span>
               </div>
             </>

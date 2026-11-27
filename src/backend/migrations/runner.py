@@ -677,6 +677,16 @@ def migrate_005_extraction_tracking(cursor: sqlite3.Cursor):
     """)
 
 
+@migration(6, "multimodal_and_version_confirmation")
+def migrate_006_multimodal_and_version_confirmation(cursor: sqlite3.Cursor):
+    _add_column_if_missing(cursor, "sources", "version_order_ambiguous INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "sources", "interpretation_status TEXT NOT NULL DEFAULT 'interpreted'")
+    _add_column_if_missing(cursor, "source_versions", "is_authoritative INTEGER NOT NULL DEFAULT 1")
+    _add_column_if_missing(cursor, "source_versions", "version_order_ambiguous INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "source_versions", "confirmed_by_user INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(cursor, "source_versions", "version_note TEXT")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

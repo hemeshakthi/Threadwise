@@ -109,6 +109,32 @@ def test_browser_e2e_upload_ask_and_inspect_evidence(tmp_path):
             timeline_panel.get_by_text("Showing 1 - 50 of").wait_for(timeout=8000)
             assert "101 events" in timeline_panel.inner_text()
 
+            # 7. Verify Documents & Versions tab (upload, search, preview, versions, compare)
+            page.get_by_role("button", name="Documents & Versions", exact=True).click()
+            docs_panel = page.get_by_test_id("documents-panel")
+            docs_panel.wait_for(timeout=8000)
+
+            doc_v1 = tmp_path / "spec_ui.md"
+            doc_v1.write_text("Date: 2026-11-01\n# Budget\n\nCeiling is $500.\n", encoding="utf-8")
+            docs_panel.locator("input[type='file']").set_input_files(str(doc_v1))
+            page.get_by_text("Source Ingested Successfully").wait_for(timeout=8000)
+            page.get_by_role("button", name="Continue to Workspace").click()
+
+            doc_v2 = tmp_path / "spec_ui.md"
+            doc_v2.write_text("Date: 2026-11-15\n# Budget\n\nCeiling is $900 approved.\n", encoding="utf-8")
+            docs_panel.locator("input[type='file']").set_input_files(str(doc_v2))
+            page.get_by_text("Source Ingested Successfully").wait_for(timeout=8000)
+            page.get_by_role("button", name="Continue to Workspace").click()
+
+            docs_panel.get_by_placeholder("Search across PDF, DOCX, PPTX, XLSX, CSV, Markdown, JSON...").fill("900")
+            docs_panel.get_by_role("button", name="Search Docs").click()
+            docs_panel.get_by_test_id("doc-search-results").get_by_text("spec_ui.md").first.wait_for(timeout=5000)
+
+            docs_panel.get_by_label("Compare base source").select_option(label="spec_ui.md (v2)")
+            docs_panel.get_by_label("Compare target source").select_option(value="")
+            docs_panel.get_by_role("button", name="Compare").click()
+            docs_panel.get_by_test_id("compare-results").get_by_text("Inferred Semantic Change").first.wait_for(timeout=5000)
+
             browser.close()
     finally:
         proc.terminate()

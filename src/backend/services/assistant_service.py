@@ -22,6 +22,7 @@ from src.backend.repositories.evidence_repo import EvidenceRepository
 from src.backend.retrieval.lexical import LEXICAL_EQUIVALENCES, STOPWORDS
 from src.backend.retrieval.query_parser import QueryParser
 from src.backend.retrieval.router import RoutedRetriever
+from src.backend.services.document_compare_service import _detect_semantic_signals
 
 COMPLETION_MARKERS = {"done", "merged", "finished", "completed", "complete", "khatam", "khatm", "ho gaya", "bought"}
 IN_PROGRESS_MARKERS = {"doing", "working", "kar raha", "chal raha", "%", "wip", "bacha hai", "baaki", "remains"}
@@ -556,7 +557,20 @@ class AssistantOrchestrator:
                 continue
             ep_state = cls._classify_epistemic_state(c.excerpt)
             who = c.sender or c.source_filename
-            when = c.raw_timestamp or (f"Line {c.line_start}" if c.line_start else "Source record")
+            loc_parts = []
+            if c.page_number:
+                loc_parts.append(f"Page {c.page_number}")
+            if c.slide_number:
+                loc_parts.append(f"Slide {c.slide_number}")
+            if c.sheet_name:
+                loc_parts.append(f"Sheet {c.sheet_name}")
+            if c.cell_range:
+                loc_parts.append(str(c.cell_range))
+            if not loc_parts and c.heading:
+                loc_parts.append(c.heading)
+            when = c.raw_timestamp or (
+                f"Line {c.line_start}" if c.line_start else (", ".join(loc_parts) if loc_parts else "Source record")
+            )
             claim_str = f"[{who}, {when}]: \"{c.excerpt}\""
             claims.append(AnswerClaim(
                 claim_text=claim_str,
@@ -570,36 +584,102 @@ class AssistantOrchestrator:
             cit for eid in ev_id_set
             if (cit := EvidenceRepository.resolve_citation(workspace_id, eid)) is not None
         ]
+        cit_by_eid = {cit.evidence_id: cit for cit in resolved_citations}
+
+        # Detect cross-document / cross-version disagreements on overlapping document blocks
+        doc_cands = [c for c in primary_pool if c.target_type == "document_block"]
+        doc_conflicts: list[tuple[RetrievedCandidate, RetrievedCandidate, list[str]]] = []
+        if len({(d.source_id, d.source_filename) for d in doc_cands}) >= 2:
+            for i, da in enumerate(doc_cands):
+                for db in doc_cands[i + 1:]:
+                    if da.source_id != db.source_id:
+                        sigs = _detect_semantic_signals(da.excerpt, db.excerpt)
+                        if sigs:
+                            doc_conflicts.append((da, db, sigs))
+                            break
+                if doc_conflicts:
+                    break
+
+        if doc_conflicts:
+            da, db, sigs = doc_conflicts[0]
+            ca = cit_by_eid.get(da.evidence_id or "")
+            cb = cit_by_eid.get(db.evidence_id or "")
+            va = f"v{ca.source_version}" if ca else "v1"
+            vb = f"v{cb.source_version}" if cb else "v1"
+            conflict_note = (
+                f"Conflicting document records between {da.source_filename} ({va}) and "
+                f"{db.source_filename} ({vb}): {'; '.join(sigs)}"
+            )
+            if conflict_note not in missing_info:
+                missing_info.append(conflict_note)
+            if result_status == AnswerStatus.SUPPORTED:
+                result_status = AnswerStatus.PARTIAL
+
+        # Helper to format human-readable location & version cleanly
+        def _fmt_loc(cand: RetrievedCandidate) -> tuple[str, str]:
+            cit = cit_by_eid.get(cand.evidence_id or "")
+            who_str = cand.sender or (
+                f"{cand.source_filename} (v{cit.source_version})" if cit else cand.source_filename
+            )
+            if cand.raw_timestamp:
+                return who_str, cand.raw_timestamp
+            if cand.line_start:
+                return who_str, f"Line {cand.line_start}"
+            loc_bits = []
+            if cand.page_number:
+                loc_bits.append(f"Page {cand.page_number}")
+            if cand.slide_number:
+                loc_bits.append(f"Slide {cand.slide_number}")
+            if cand.sheet_name:
+                loc_bits.append(f"Sheet {cand.sheet_name}")
+            if cand.cell_range:
+                loc_bits.append(str(cand.cell_range))
+            if not loc_bits and cand.heading:
+                loc_bits.append(cand.heading)
+            return who_str, (", ".join(loc_bits) if loc_bits else "Source record")
 
         # Build fluent grounded summary text (or optional bounded LLM draft)
         llm_text = cls._optional_llm_draft(resolved_q, target_lang, resolved_citations)
         if llm_text:
             ans_text = llm_text
         else:
-            latest_who = latest_item.sender or latest_item.source_filename
-            latest_when = latest_item.raw_timestamp or (f"Line {latest_item.line_start}" if latest_item.line_start else "Source record")
+            latest_who, latest_when = _fmt_loc(latest_item)
 
             if target_lang == "hinglish":
                 parts: list[str] = []
                 if result_status == AnswerStatus.PARTIAL:
-                    parts.append("Chat mein poori confirmation nahi hai (partial information available):")
+                    parts.append("Chat/documents mein poori confirmation nahi hai (partial information or conflict available):")
                 parts.append(f"Latest update ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
                 if earlier_item:
-                    f_who = earlier_item.sender or earlier_item.source_filename
-                    f_when = earlier_item.raw_timestamp or (f"Line {earlier_item.line_start}" if earlier_item.line_start else "Source record")
-                    parts.append(f"Isse pehle ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                    f_who, f_when = _fmt_loc(earlier_item)
+                    parts.append(f"Isse pehle / Doosra source ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                if doc_conflicts:
+                    da, db, sigs = doc_conflicts[0]
+                    da_who, da_when = _fmt_loc(da)
+                    db_who, db_when = _fmt_loc(db)
+                    parts.append(
+                        f"Conflict detected: {da_who} [{da_when}] (\"{da.excerpt[:160]}\") vs "
+                        f"{db_who} [{db_when}] (\"{db.excerpt[:160]}\")"
+                    )
                 if missing_info:
                     parts.append(f"Missing/Unconfirmed: {'; '.join(missing_info)}")
                 ans_text = "\n\n".join(parts)
             else:
                 parts = []
                 if result_status == AnswerStatus.PARTIAL:
-                    parts.append("The chat provides partial information, but does not confirm everything asked:")
+                    parts.append("The sources provide partial or conflicting information:")
                 parts.append(f"Latest recorded evidence ({latest_when}, {latest_who}): \"{latest_item.excerpt}\"")
                 if earlier_item:
-                    f_who = earlier_item.sender or earlier_item.source_filename
-                    f_when = earlier_item.raw_timestamp or (f"Line {earlier_item.line_start}" if earlier_item.line_start else "Source record")
-                    parts.append(f"Earlier context ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                    f_who, f_when = _fmt_loc(earlier_item)
+                    parts.append(f"Earlier / Alternate context ({f_when}, {f_who}): \"{earlier_item.excerpt}\"")
+                if doc_conflicts:
+                    da, db, _ = doc_conflicts[0]
+                    da_who, da_when = _fmt_loc(da)
+                    db_who, db_when = _fmt_loc(db)
+                    parts.append(
+                        f"Disagreement between documents: {da_who} [{da_when}] (\"{da.excerpt[:160]}\") vs "
+                        f"{db_who} [{db_when}] (\"{db.excerpt[:160]}\")"
+                    )
                 if missing_info:
                     parts.append(f"Unconfirmed / Missing: {'; '.join(missing_info)}")
                 ans_text = "\n\n".join(parts)

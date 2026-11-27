@@ -11,6 +11,8 @@ class SourceResponse(BaseModel):
     version: int
     current_version_id: str | None = None
     status: str
+    interpretation_status: str = "interpreted"
+    version_order_ambiguous: bool = False
     error_message: str | None = None
     warning_count: int = 0
     created_at: str
@@ -27,6 +29,10 @@ class SourceVersionResponse(BaseModel):
     storage_path: str
     parser_version: str
     status: str
+    is_authoritative: bool = True
+    version_order_ambiguous: bool = False
+    confirmed_by_user: bool = False
+    version_note: str | None = None
     error_message: str | None = None
     warning_count: int = 0
     recorded_at: str
@@ -66,6 +72,8 @@ class IngestionReport(BaseModel):
     filename: str
     file_type: str
     status: str
+    interpretation_status: str = "interpreted"
+    version_order_ambiguous: bool = False
     total_messages: int = 0
     total_blocks: int = 0
     participants: list[str] = Field(default_factory=list)

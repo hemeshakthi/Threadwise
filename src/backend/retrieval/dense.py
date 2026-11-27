@@ -333,7 +333,7 @@ class DenseRetriever:
                     SELECT
                         e.vector_blob, e.dim,
                         b.id AS block_id, b.source_id, s.filename AS source_filename,
-                        b.page_number, b.slide_number, b.sheet_name, b.heading, b.content
+                        b.page_number, b.slide_number, b.sheet_name, b.cell_range, b.heading, b.content
                     FROM message_embeddings e
                     JOIN document_blocks b ON b.id = e.block_id
                     JOIN sources s ON s.id = b.source_id
@@ -358,6 +358,7 @@ class DenseRetriever:
                                     page_number=r["page_number"],
                                     slide_number=r["slide_number"],
                                     sheet_name=r["sheet_name"],
+                                    cell_range=r["cell_range"],
                                     heading=r["heading"],
                                     excerpt=r["content"],
                                     dense_score=round(sim_val, 4),

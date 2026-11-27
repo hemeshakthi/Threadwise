@@ -1,17 +1,29 @@
 import csv
-import io
+import json
 from pathlib import Path
 from src.backend.parsers.base import BaseParser
+from src.backend.parsers.media_providers import (
+    extract_image_with_real_provider,
+    transcribe_media_with_real_provider,
+)
 from src.backend.models.message import DocumentBlock, ParserResult
+
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg"}
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
 
 class DocumentParser(BaseParser):
     """
     Universal document parser supporting PDF, DOCX, PPTX, XLSX, CSV,
-    Markdown, and Plain Text files with exact coordinate provenance
-    (page numbers, slide numbers, sheet names, headings, cell coordinates).
+    Markdown, Plain Text, JSON, Images (real OCR/vision when configured), and Audio/Video
+    (real transcription when configured) with exact coordinate provenance.
     """
 
     def parse(self, file_path: Path, **kwargs) -> ParserResult:
+        if file_path.exists() and file_path.stat().st_size == 0:
+            raise ValueError(f"File '{file_path.name}' is empty (0 bytes).")
+
         suffix = file_path.suffix.lower()
 
         if suffix == ".pdf":
@@ -28,8 +40,12 @@ class DocumentParser(BaseParser):
             return self._parse_markdown(file_path)
         elif suffix == ".txt":
             return self._parse_text(file_path)
-        elif suffix in [".png", ".jpg", ".jpeg", ".webp"]:
+        elif suffix == ".json":
+            return self._parse_json(file_path)
+        elif suffix in IMAGE_EXTENSIONS:
             return self._parse_image(file_path)
+        elif suffix in AUDIO_EXTENSIONS or suffix in VIDEO_EXTENSIONS:
+            return self._parse_audio_video(file_path, suffix)
         else:
             raise ValueError(f"Unsupported file format: {suffix}")
 
@@ -38,13 +54,18 @@ class DocumentParser(BaseParser):
         blocks: list[DocumentBlock] = []
         warnings: list[str] = []
 
-        reader = pypdf.PdfReader(str(file_path))
-        total_pages = len(reader.pages)
+        try:
+            reader = pypdf.PdfReader(str(file_path))
+            total_pages = len(reader.pages)
+        except Exception as exc:
+            raise ValueError(f"Malformed or unreadable PDF file '{file_path.name}': {exc}") from exc
+
+        if total_pages == 0:
+            raise ValueError(f"PDF file '{file_path.name}' has 0 pages.")
 
         for page_idx, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
             if text.strip():
-                # Split into paragraphs
                 paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
                 for p_idx, para in enumerate(paragraphs, start=1):
                     blocks.append(DocumentBlock(
@@ -66,7 +87,11 @@ class DocumentParser(BaseParser):
 
     def _parse_docx(self, file_path: Path) -> ParserResult:
         import docx
-        doc = docx.Document(str(file_path))
+        try:
+            doc = docx.Document(str(file_path))
+        except Exception as exc:
+            raise ValueError(f"Malformed or unreadable DOCX file '{file_path.name}': {exc}") from exc
+
         blocks: list[DocumentBlock] = []
         current_heading = "General"
 
@@ -91,6 +116,24 @@ class DocumentParser(BaseParser):
                     metadata={"paragraph_index": p_idx}
                 ))
 
+        for t_idx, table in enumerate(doc.tables, start=1):
+            headers = [c.text.strip() for c in table.rows[0].cells] if table.rows else []
+            for r_idx, row in enumerate(table.rows[1:] if len(table.rows) > 1 else table.rows, start=1):
+                vals = [c.text.strip() for c in row.cells]
+                if any(vals):
+                    repr_text = (
+                        ", ".join(f"{h}: {v}" for h, v in zip(headers, vals) if v)
+                        if headers and len(table.rows) > 1
+                        else " | ".join(v for v in vals if v)
+                    )
+                    blocks.append(DocumentBlock(
+                        block_type="table_cell",
+                        heading=f"{current_heading} (Table {t_idx})",
+                        cell_range=f"Table {t_idx}, Row {r_idx}",
+                        content=repr_text,
+                        metadata={"table_index": t_idx, "row_index": r_idx}
+                    ))
+
         return ParserResult(
             source_type="docx",
             blocks=blocks,
@@ -99,7 +142,11 @@ class DocumentParser(BaseParser):
 
     def _parse_pptx(self, file_path: Path) -> ParserResult:
         from pptx import Presentation
-        prs = Presentation(str(file_path))
+        try:
+            prs = Presentation(str(file_path))
+        except Exception as exc:
+            raise ValueError(f"Malformed or unreadable PPTX file '{file_path.name}': {exc}") from exc
+
         blocks: list[DocumentBlock] = []
 
         for slide_idx, slide in enumerate(prs.slides, start=1):
@@ -122,6 +169,17 @@ class DocumentParser(BaseParser):
                     metadata={"shape_count": len(slide.shapes)}
                 ))
 
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                notes_txt = slide.notes_slide.notes_text_frame.text.strip()
+                if notes_txt:
+                    blocks.append(DocumentBlock(
+                        block_type="slide_notes",
+                        slide_number=slide_idx,
+                        heading=f"Slide {slide_idx} Speaker Notes",
+                        content=notes_txt,
+                        metadata={"notes": True}
+                    ))
+
         return ParserResult(
             source_type="pptx",
             blocks=blocks,
@@ -130,7 +188,12 @@ class DocumentParser(BaseParser):
 
     def _parse_xlsx(self, file_path: Path) -> ParserResult:
         import openpyxl
-        wb = openpyxl.load_workbook(str(file_path), data_only=True)
+        from openpyxl.utils import get_column_letter
+        try:
+            wb = openpyxl.load_workbook(str(file_path), data_only=True)
+        except Exception as exc:
+            raise ValueError(f"Malformed or unreadable XLSX file '{file_path.name}': {exc}") from exc
+
         blocks: list[DocumentBlock] = []
 
         for sheet_name in wb.sheetnames:
@@ -140,6 +203,7 @@ class DocumentParser(BaseParser):
                 continue
 
             headers = [str(c or "") for c in rows[0]]
+            end_col = get_column_letter(max(1, len(headers)))
             for row_idx, row in enumerate(rows[1:], start=2):
                 row_vals = [str(c or "") for c in row]
                 if any(v.strip() for v in row_vals):
@@ -147,7 +211,7 @@ class DocumentParser(BaseParser):
                     blocks.append(DocumentBlock(
                         block_type="sheet_row",
                         sheet_name=sheet_name,
-                        cell_range=f"Row {row_idx}",
+                        cell_range=f"A{row_idx}:{end_col}{row_idx}",
                         content=row_repr,
                         metadata={"row_index": row_idx}
                     ))
@@ -236,10 +300,66 @@ class DocumentParser(BaseParser):
             total_lines=len(lines)
         )
 
+    def _parse_json(self, file_path: Path) -> ParserResult:
+        try:
+            raw_text = file_path.read_text(encoding="utf-8-sig")
+            data = json.loads(raw_text)
+        except Exception as exc:
+            raise ValueError(f"Malformed or invalid JSON file '{file_path.name}': {exc}") from exc
+
+        blocks: list[DocumentBlock] = []
+
+        def _walk(node, path: str):
+            if isinstance(node, dict):
+                scalar_parts = []
+                for k, v in node.items():
+                    child_path = f"{path}.{k}"
+                    if isinstance(v, (dict, list)):
+                        _walk(v, child_path)
+                    else:
+                        scalar_parts.append(f"{k}: {v}")
+                if scalar_parts:
+                    blocks.append(DocumentBlock(
+                        block_type="json_entry",
+                        heading=path,
+                        cell_range=path,
+                        content=", ".join(scalar_parts),
+                        metadata={"json_path": path}
+                    ))
+            elif isinstance(node, list):
+                for idx, item in enumerate(node):
+                    _walk(item, f"{path}[{idx}]")
+            else:
+                blocks.append(DocumentBlock(
+                    block_type="json_entry",
+                    heading=path,
+                    cell_range=path,
+                    content=str(node),
+                    metadata={"json_path": path}
+                ))
+
+        _walk(data, "$")
+        return ParserResult(
+            source_type="json",
+            blocks=blocks,
+            total_lines=len(raw_text.splitlines())
+        )
+
     def _parse_image(self, file_path: Path) -> ParserResult:
-        # If no OCR engine is configured, mark accurately per spec
+        blocks, warnings, interp_status = extract_image_with_real_provider(file_path)
         return ParserResult(
             source_type="image",
-            blocks=[],
-            warnings=["Image uploaded. OCR provider not configured; marked 'needs_vision_provider'."]
+            blocks=blocks,
+            warnings=warnings,
+            interpretation_status=interp_status,
+        )
+
+    def _parse_audio_video(self, file_path: Path, suffix: str) -> ParserResult:
+        blocks, warnings, interp_status = transcribe_media_with_real_provider(file_path, suffix)
+        src_kind = "audio" if suffix in AUDIO_EXTENSIONS else "video"
+        return ParserResult(
+            source_type=src_kind,
+            blocks=blocks,
+            warnings=warnings,
+            interpretation_status=interp_status,
         )

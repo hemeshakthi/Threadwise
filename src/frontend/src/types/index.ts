@@ -17,7 +17,10 @@ export interface Source {
   file_size: number;
   content_hash: string;
   version: number;
+  current_version_id?: string | null;
   status: 'queued' | 'processing' | 'completed' | 'partially_processed' | 'failed';
+  interpretation_status?: string;
+  version_order_ambiguous?: boolean;
   error_message: string | null;
   warning_count: number;
   created_at: string;
@@ -27,9 +30,13 @@ export interface Source {
 
 export interface IngestionReport {
   source_id: string;
+  source_version_id?: string | null;
+  version_number?: number;
   filename: string;
   file_type: string;
   status: string;
+  interpretation_status?: string;
+  version_order_ambiguous?: boolean;
   total_messages: number;
   total_blocks: number;
   participants: string[];
@@ -281,4 +288,96 @@ export interface TimelineResponse {
   offset: number;
   participants: string[];
   items: TimelineMessage[];
+}
+
+export interface SourceVersion {
+  id: string;
+  source_id: string;
+  workspace_id: string;
+  version_number: number;
+  content_hash: string;
+  file_size: number;
+  storage_path: string;
+  parser_version: string;
+  status: string;
+  is_authoritative: boolean;
+  version_order_ambiguous: boolean;
+  confirmed_by_user: boolean;
+  version_note: string | null;
+  error_message: string | null;
+  warning_count: number;
+  recorded_at: string;
+}
+
+export interface DocumentBlockItem {
+  id: string;
+  source_id: string;
+  source_version_id: string | null;
+  block_type: string;
+  page_number: number | null;
+  slide_number: number | null;
+  sheet_name: string | null;
+  cell_range: string | null;
+  heading: string | null;
+  content: string;
+  metadata_json: string | null;
+  recorded_at: string;
+}
+
+export interface DocumentSearchHit {
+  block_id: string;
+  source_id: string;
+  filename: string;
+  file_type: string;
+  version_number: number;
+  page_number: number | null;
+  slide_number: number | null;
+  sheet_name: string | null;
+  cell_range: string | null;
+  heading: string | null;
+  content: string;
+  location: string;
+  evidence_id: string;
+  citation: ResolvedCitation | null;
+}
+
+export interface VersionComparisonResponse {
+  workspace_id: string;
+  source_a: {
+    source_id: string;
+    filename: string;
+    version_id: string;
+    version_number: number;
+    content_hash: string;
+    is_authoritative: boolean;
+  };
+  source_b: {
+    source_id: string;
+    filename: string;
+    version_id: string;
+    version_number: number;
+    content_hash: string;
+    is_authoritative: boolean;
+  };
+  identical_content: boolean;
+  ambiguous_version_warning: string | null;
+  summary: {
+    added_count: number;
+    removed_count: number;
+    changed_count: number;
+    textual_change_count: number;
+    semantic_inferred_change_count: number;
+  };
+  added: Array<{ section_key: string; location: string; new_content: string; change_kind: string }>;
+  removed: Array<{ section_key: string; location: string; old_content: string; change_kind: string }>;
+  changed: Array<{
+    section_key: string;
+    location_a: string;
+    location_b: string;
+    old_content: string;
+    new_content: string;
+    diff_lines: string[];
+    change_kind: 'textual' | 'semantic_inferred';
+    semantic_signals: string[];
+  }>;
 }

@@ -62,6 +62,7 @@ class RetrievedCandidate(BaseModel):
     page_number: int | None = None
     slide_number: int | None = None
     sheet_name: str | None = None
+    cell_range: str | None = None
     heading: str | None = None
     excerpt: str
     lexical_score: float = 0.0

@@ -10,6 +10,7 @@ import { OverviewPanel } from './components/OverviewPanel';
 import { TasksPanel } from './components/TasksPanel';
 import { DecisionsPanel } from './components/DecisionsPanel';
 import { TimelinePanel } from './components/TimelinePanel';
+import { DocumentsPanel } from './components/DocumentsPanel';
 import {
   Brain,
   FolderKanban,
@@ -20,9 +21,10 @@ import {
   CheckSquare,
   GitBranch,
   Clock,
+  FileText,
 } from 'lucide-react';
 
-type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'ingestion';
+type AppTab = 'assistant' | 'overview' | 'tasks' | 'decisions' | 'timeline' | 'documents' | 'ingestion';
 
 export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -248,6 +250,18 @@ export const App: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveTab('documents')}
+                className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                  activeTab === 'documents'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span>Documents & Versions</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('ingestion')}
                 className={`flex items-center space-x-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
                   activeTab === 'ingestion'
@@ -284,6 +298,16 @@ export const App: React.FC = () => {
             {/* Timeline Tab */}
             {activeTab === 'timeline' && (
               <TimelinePanel workspaceId={activeWorkspace.id} sources={sources} />
+            )}
+
+            {/* Documents & Versions Tab */}
+            {activeTab === 'documents' && (
+              <DocumentsPanel
+                workspaceId={activeWorkspace.id}
+                sources={sources}
+                onSourcesChanged={() => loadSources(activeWorkspace.id)}
+                onUploaded={handleUploaded}
+              />
             )}
 
             {/* Ingestion Tab */}

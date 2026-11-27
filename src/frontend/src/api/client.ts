@@ -13,6 +13,10 @@ import {
   DecisionProjection,
   DecisionHistoryEntry,
   TimelineResponse,
+  SourceVersion,
+  DocumentBlockItem,
+  DocumentSearchHit,
+  VersionComparisonResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -101,12 +105,64 @@ export const api = {
     workspaceId: string,
     sourceId: string,
     limit: number = 100,
-    offset: number = 0
-  ): Promise<{ total: number; blocks: any[] }> {
+    offset: number = 0,
+    versionId?: string
+  ): Promise<{ total: number; blocks: DocumentBlockItem[] }> {
+    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (versionId) q.set('version_id', versionId);
     const res = await fetch(
-      `${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/blocks?limit=${limit}&offset=${offset}`
+      `${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/blocks?${q.toString()}`
     );
     if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch document blocks'));
+    return res.json();
+  },
+
+  async listSourceVersions(workspaceId: string, sourceId: string): Promise<SourceVersion[]> {
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/versions`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch source versions'));
+    return res.json();
+  },
+
+  async retrySource(workspaceId: string, sourceId: string, versionId?: string): Promise<IngestionReport> {
+    const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : '';
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/retry${qs}`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Retry failed'));
+    return res.json();
+  },
+
+  async confirmSourceVersion(workspaceId: string, sourceId: string, versionId: string): Promise<Source> {
+    const res = await fetch(
+      `${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/versions/${versionId}/confirm`,
+      { method: 'POST' }
+    );
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to confirm version'));
+    return res.json();
+  },
+
+  async searchDocuments(
+    workspaceId: string,
+    query: string,
+    fileType?: string
+  ): Promise<{ query: string; results: DocumentSearchHit[] }> {
+    const q = new URLSearchParams({ q: query });
+    if (fileType) q.set('file_type', fileType);
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources/documents/search?${q.toString()}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Document search failed'));
+    return res.json();
+  },
+
+  async compareVersions(
+    workspaceId: string,
+    params: { source_a_id: string; version_a_id?: string; source_b_id?: string; version_b_id?: string }
+  ): Promise<VersionComparisonResponse> {
+    const q = new URLSearchParams({ source_a_id: params.source_a_id });
+    if (params.version_a_id) q.set('version_a_id', params.version_a_id);
+    if (params.source_b_id) q.set('source_b_id', params.source_b_id);
+    if (params.version_b_id) q.set('version_b_id', params.version_b_id);
+    const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources/compare?${q.toString()}`);
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Comparison failed'));
     return res.json();
   },
 

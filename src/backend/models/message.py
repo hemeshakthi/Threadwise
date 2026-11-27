@@ -38,3 +38,4 @@ class ParserResult(BaseModel):
     date_range_end: str | None = None
     warnings: list[str] = Field(default_factory=list)
     skipped_records: int = 0
+    interpretation_status: str = "interpreted"
