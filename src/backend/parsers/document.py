@@ -62,6 +62,11 @@ class DocumentParser(BaseParser):
 
         if total_pages == 0:
             raise ValueError(f"PDF file '{file_path.name}' has 0 pages.")
+        from src.backend.config import settings
+        if total_pages > settings.MAX_PDF_PAGES:
+            raise ValueError(
+                f"PDF '{file_path.name}' has {total_pages} pages, exceeding security/complexity cap of {settings.MAX_PDF_PAGES} pages."
+            )
 
         for page_idx, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
@@ -194,13 +199,20 @@ class DocumentParser(BaseParser):
         except Exception as exc:
             raise ValueError(f"Malformed or unreadable XLSX file '{file_path.name}': {exc}") from exc
 
+        from src.backend.config import settings
         blocks: list[DocumentBlock] = []
+        total_rows = 0
 
         for sheet_name in wb.sheetnames:
             sheet = wb[sheet_name]
             rows = list(sheet.iter_rows(values_only=True))
             if not rows:
                 continue
+            total_rows += len(rows)
+            if total_rows > settings.MAX_XLSX_ROWS:
+                raise ValueError(
+                    f"Spreadsheet '{file_path.name}' exceeds maximum row cap ({settings.MAX_XLSX_ROWS} rows)."
+                )
 
             headers = [str(c or "") for c in rows[0]]
             end_col = get_column_letter(max(1, len(headers)))

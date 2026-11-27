@@ -20,8 +20,23 @@ async def upload_source(
     file: UploadFile = File(...),
     version_order_ambiguous: bool = Query(False),
 ):
+    from src.backend.config import settings
     _require_workspace(workspace_id)
-    content = await file.read()
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    chunks: list[bytes] = []
+    total_read = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds limit of {settings.MAX_UPLOAD_SIZE_MB}MB.",
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
     try:
         report = IngestionService.ingest_file(
             workspace_id=workspace_id,
@@ -36,7 +51,7 @@ async def upload_source(
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ingestion failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Ingestion failed due to an internal processing error.")
 
 @router.get("/documents/search")
 def search_workspace_documents(

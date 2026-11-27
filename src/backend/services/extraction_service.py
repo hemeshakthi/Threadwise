@@ -1,11 +1,13 @@
 import json
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 from pydantic import BaseModel, Field
 from src.backend.config import settings
 from src.backend.database import get_db
+from src.backend.telemetry import telemetry, workspace_cache
 from src.backend.models.common import ExtractionMethod, ValidationState
 from src.backend.models.evidence import EvidenceReferenceCreate
 from src.backend.models.canonical import (
@@ -231,6 +233,15 @@ class ExtractionService:
         try:
             # Track pending proposals waiting for acceptance in subsequent messages
             pending_proposals: dict[str, dict] = {}  # norm_title -> {task_id, proposed_owner, occurred_at}
+            seen_senders: set[str] = set()
+            processed_records: list[tuple[str, str, str, str, str]] = []
+            task_cache: list | None = None
+
+            def _get_tasks():
+                nonlocal task_cache
+                if task_cache is None:
+                    task_cache = CanonicalRepository.list_tasks(workspace_id)
+                return task_cache
 
             for idx, m in enumerate(msgs):
                 msg_id = m["id"]
@@ -238,10 +249,17 @@ class ExtractionService:
                 sender = m["sender"]
                 content = m["content"].strip()
                 occurred_at = m["occurred_at"] or started_at
-                ev_id = cls._ensure_message_evidence(workspace_id, src_id, msg_id, content)
+                _cached_ev_id: str | None = None
 
-                if sender:
-                    CanonicalRepository.upsert_entity(workspace_id, sender, "person", ev_id, occurred_at)
+                def _ev() -> str:
+                    nonlocal _cached_ev_id
+                    if _cached_ev_id is None:
+                        _cached_ev_id = cls._ensure_message_evidence(workspace_id, src_id, msg_id, content)
+                    return _cached_ev_id
+
+                if sender and sender not in seen_senders:
+                    seen_senders.add(sender)
+                    CanonicalRepository.upsert_entity(workspace_id, sender, "person", _ev(), occurred_at)
 
                 # --- A. Check multiline or comma-separated Task Split allocations ---
                 split_body = re.sub(r"^(?:[A-Za-z ]*split|tasks?)\s*:\s*", "", content, flags=re.IGNORECASE)
@@ -278,9 +296,10 @@ class ExtractionService:
                                 status_value="assigned",
                                 occurred_at=occurred_at,
                                 source_id=src_id,
-                                evidence_id=ev_id,
+                                evidence_id=_ev(),
                             ))
                             items_extracted += 1
+                            task_cache = None
 
                 # --- B. Clause-by-clause Task, Ownership & Status Processing ---
                 if not handled_as_split:
@@ -302,9 +321,10 @@ class ExtractionService:
                                         status_value="assigned",
                                         occurred_at=occurred_at,
                                         source_id=src_id,
-                                        evidence_id=ev_id,
+                                        evidence_id=_ev(),
                                     ))
                                     items_extracted += 1
+                                    task_cache = None
                                     del pending_proposals[p_norm]
 
                         # 2. Check explicit ownership handoffs / requests / refusals / unassigned
@@ -321,9 +341,10 @@ class ExtractionService:
                                         status_value="unassigned",
                                         occurred_at=occurred_at,
                                         source_id=src_id,
-                                        evidence_id=ev_id,
+                                        evidence_id=_ev(),
                                     ))
                                     items_extracted += 1
+                                    task_cache = None
                             m_un = re.search(r"([a-zA-Z0-9_-]{3,}(?:\s+[a-zA-Z0-9_-]{3,})?)\s+(?:abhi\s+)?unassigned", low)
                             if m_un:
                                 cand_title = m_un.group(1).strip()
@@ -337,9 +358,10 @@ class ExtractionService:
                                         status_value="unassigned",
                                         occurred_at=occurred_at,
                                         source_id=src_id,
-                                        evidence_id=ev_id,
+                                        evidence_id=_ev(),
                                     ))
                                     items_extracted += 1
+                                    task_cache = None
 
                         # Check proposed transfer or delegation
                         mentioned_people = [p for p_low, p in participant_map.items() if re.search(rf"\b{re.escape(p_low)}\b", low)]
@@ -348,7 +370,7 @@ class ExtractionService:
                             or any(rq in low for rq in ["le sakta", "kar sakti", "kar sakta", "can you", "you do ", "you take "])
                         ):
                             target_person = mentioned_people[0]
-                            existing_matched = [t for t in CanonicalRepository.list_tasks(workspace_id) if t.normalized_title in low]
+                            existing_matched = [t for t in _get_tasks() if t.normalized_title in low]
                             for t_row in existing_matched:
                                 pending_proposals[t_row.normalized_title] = {
                                     "task_id": t_row.id,
@@ -384,13 +406,14 @@ class ExtractionService:
                                         status_value="proposed",
                                         occurred_at=occurred_at,
                                         source_id=src_id,
-                                        evidence_id=ev_id,
+                                        evidence_id=_ev(),
                                     ))
                                     items_extracted += 1
+                                    task_cache = None
 
                         # Explicit first-person claim
                         if sender and ("mere paas" in low or "i'll take" in low or "i will take" in low or "i'll handle" in low or "main kar lunga" in low):
-                            matched_existing = [t for t in CanonicalRepository.list_tasks(workspace_id) if t.normalized_title in low]
+                            matched_existing = [t for t in _get_tasks() if t.normalized_title in low]
                             for ex in matched_existing:
                                 CanonicalRepository.append_task_event(workspace_id, TaskEventCreate(
                                     task_id=ex.id,
@@ -401,9 +424,10 @@ class ExtractionService:
                                     status_value="assigned",
                                     occurred_at=occurred_at,
                                     source_id=src_id,
-                                    evidence_id=ev_id,
+                                    evidence_id=_ev(),
                                 ))
                                 items_extracted += 1
+                                task_cache = None
                             if not matched_existing:
                                 m_take = re.search(r"(?:i'll take|i will take|i'll handle)\s+([^\.\!\?]+)", low)
                                 if m_take:
@@ -422,13 +446,14 @@ class ExtractionService:
                                                 status_value="assigned",
                                                 occurred_at=occurred_at,
                                                 source_id=src_id,
-                                                evidence_id=ev_id,
+                                                evidence_id=_ev(),
                                             ))
                                             items_extracted += 1
+                                            task_cache = None
 
                         # 3. Check explicit status updates
                         matched_tasks = [
-                            t for t in CanonicalRepository.list_tasks(workspace_id)
+                            t for t in _get_tasks()
                             if t.normalized_title in low
                             or (t.normalized_title == "listings ui" and "listing" in low)
                             or (t.normalized_title == "db schema" and "schema" in low)
@@ -446,9 +471,10 @@ class ExtractionService:
                                     status_value="in_progress",
                                     occurred_at=occurred_at,
                                     source_id=src_id,
-                                    evidence_id=ev_id,
+                                    evidence_id=_ev(),
                                 ))
                                 items_extracted += 1
+                                task_cache = None
 
                         for t_row in matched_tasks:
                             if "?" in clause or any(d in low for d in ["koi aur le lo", "koi nahi le raha", "le sakta hai", "unassigned", "discuss karte", "dekhte hain"]):
@@ -501,9 +527,10 @@ class ExtractionService:
                                         description=clause,
                                         occurred_at=occurred_at,
                                         source_id=src_id,
-                                        evidence_id=ev_id,
+                                        evidence_id=_ev(),
                                     ))
                                     items_extracted += 1
+                                    task_cache = None
 
                         # 5. Milestones with explicit dates
                         if date_raw and any(mk in low for mk in ["demo day", "report", "deploy", "meet", "deadline", "due"]):
@@ -523,10 +550,11 @@ class ExtractionService:
                                     (
                                         str(uuid.uuid4()), workspace_id, m_title, date_raw, date_iso,
                                         m_status, occurred_at, started_at, occurred_at, SCHEMA_VERSION,
-                                        src_id, ev_id
+                                        src_id, _ev()
                                     )
                                 )
                             items_extracted += 1
+                            task_cache = None
 
                 # --- C. Message-Level Decisions & Reversals (avoiding intra-message fragment self-supersession) ---
                 msg_low = content.lower()
@@ -555,9 +583,10 @@ class ExtractionService:
                             supersedes_decision_id=prev_dec["id"] if prev_dec else None,
                             occurred_at=occurred_at,
                             source_id=src_id,
-                            evidence_id=ev_id,
+                            evidence_id=_ev(),
                         ))
                         items_extracted += 1
+                        task_cache = None
                     elif is_dec_proposal and has_concrete_topic:
                         topic = cls._infer_decision_topic(content)
                         CanonicalRepository.append_decision_event(workspace_id, DecisionEventCreate(
@@ -568,25 +597,28 @@ class ExtractionService:
                             status_value="proposed",
                             occurred_at=occurred_at,
                             source_id=src_id,
-                            evidence_id=ev_id,
+                            evidence_id=_ev(),
                         ))
                         items_extracted += 1
+                        task_cache = None
 
-                # Mark message as processed for incremental extraction
-                with get_db() as conn:
-                    cur = conn.cursor()
-                    cur.execute(
+                # Stage processed message marker for single batched commit
+                processed_records.append(
+                    (workspace_id, msg_id, run_id, SCHEMA_VERSION, started_at)
+                )
+
+            finished_at = datetime.now(timezone.utc).isoformat()
+            with get_db() as conn:
+                cur = conn.cursor()
+                if processed_records:
+                    cur.executemany(
                         """
                         INSERT OR IGNORE INTO extraction_processed_messages (
                             workspace_id, message_id, extraction_run_id, schema_version, processed_at
                         ) VALUES (?, ?, ?, ?, ?)
                         """,
-                        (workspace_id, msg_id, run_id, SCHEMA_VERSION, datetime.now(timezone.utc).isoformat())
+                        processed_records,
                     )
-
-            finished_at = datetime.now(timezone.utc).isoformat()
-            with get_db() as conn:
-                cur = conn.cursor()
                 cur.execute(
                     """
                     UPDATE extraction_runs
@@ -596,6 +628,8 @@ class ExtractionService:
                     (items_extracted, json.dumps(unresolved), finished_at, run_id)
                 )
 
+            workspace_cache.invalidate_workspace(workspace_id)
+            telemetry.incr("extraction_count")
             return ExtractionRunDetail(
                 id=run_id,
                 workspace_id=workspace_id,

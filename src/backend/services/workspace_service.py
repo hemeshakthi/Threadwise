@@ -3,6 +3,7 @@ import shutil
 from datetime import datetime, timezone
 from src.backend.database import get_db
 from src.backend.config import settings
+from src.backend.telemetry import workspace_cache
 from src.backend.models.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
@@ -125,6 +126,8 @@ class WorkspaceService:
         ws_dir = settings.DATA_DIR / "workspaces" / workspace_id
         if ws_dir.exists():
             shutil.rmtree(ws_dir, ignore_errors=True)
+        if affected:
+            workspace_cache.invalidate_workspace(workspace_id)
 
         return affected
 
@@ -180,4 +183,5 @@ class WorkspaceService:
                     workspace_id
                 )
             )
+        workspace_cache.invalidate_workspace(workspace_id)
         return WorkspaceService.get_settings(workspace_id)

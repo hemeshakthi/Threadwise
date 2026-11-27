@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 import time
 import uuid
@@ -17,6 +19,7 @@ from src.backend.retrieval.query_parser import QueryParser
 from src.backend.retrieval.structured import StructuredRetriever
 from src.backend.retrieval.lexical import LexicalRetriever, LEXICAL_EQUIVALENCES
 from src.backend.retrieval.dense import DenseRetriever, get_embedder
+from src.backend.telemetry import telemetry, workspace_cache
 
 RRF_K = 60
 
@@ -221,6 +224,30 @@ class RoutedRetriever:
         warnings: list[str] = []
         embedder = get_embedder()
 
+        norm_q = re.sub(r"\s+", " ", question.strip().lower())
+        cfg_payload = json.dumps(
+            {
+                "sids": sorted(source_ids) if source_ids else None,
+                "stype": source_type,
+                "sender": sender_filter,
+                "start": start_date,
+                "end": end_date,
+                "top_k": top_k,
+                "dense": enable_dense,
+                "rerank": enable_rerank,
+                "emb": f"{embedder.model_name}:{embedder.model_version}",
+            },
+            sort_keys=True,
+        )
+        cfg_hash = hashlib.sha256(cfg_payload.encode("utf-8")).hexdigest()[:16]
+        cached_resp, data_ver, cache_hit = workspace_cache.get(workspace_id, "retrieval", norm_q, cfg_hash)
+        if cache_hit and cached_resp is not None:
+            res_copy = cached_resp.model_copy(deep=True)
+            hit_ms = round((time.perf_counter() - t_start) * 1000, 3)
+            res_copy.timing.total_ms = hit_ms
+            telemetry.record_timing("retrieval_total_ms", hit_ms)
+            return res_copy
+
         # 1. Parse Query
         t0 = time.perf_counter()
         parsed = QueryParser.parse(
@@ -305,6 +332,16 @@ class RoutedRetriever:
         cls._attach_evidence_ids(workspace_id, final_candidates)
 
         timing.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+        telemetry.record_timing("parse_ms", timing.parse_ms)
+        if timing.structured_ms:
+            telemetry.record_timing("structured_ms", timing.structured_ms)
+        telemetry.record_timing("lexical_ms", timing.lexical_ms)
+        if timing.dense_ms:
+            telemetry.record_timing("dense_ms", timing.dense_ms)
+        telemetry.record_timing("fusion_ms", timing.fusion_ms)
+        if timing.rerank_ms:
+            telemetry.record_timing("rerank_ms", timing.rerank_ms)
+        telemetry.record_timing("retrieval_total_ms", timing.total_ms)
 
         # 8. Log latency telemetry without raw private message bodies
         with get_db() as conn:
@@ -326,7 +363,7 @@ class RoutedRetriever:
                 )
             )
 
-        return RetrievalDebugResponse(
+        resp = RetrievalDebugResponse(
             workspace_id=workspace_id,
             parsed_query=parsed,
             route_plan=route_plan,
@@ -337,3 +374,5 @@ class RoutedRetriever:
             embedding_model=embedder.model_name,
             warnings=warnings
         )
+        workspace_cache.put(workspace_id, data_ver, "retrieval", norm_q, cfg_hash, resp)
+        return resp

@@ -435,15 +435,74 @@ class FeatureRegistry:
     ]
 
     @classmethod
-    def get_diagnostics(cls, request: Request) -> dict[str, Any]:
-        route_paths = {getattr(r, "path", "") for r in request.app.routes}
+    def get_diagnostics(cls, request: Request | None = None) -> dict[str, Any]:
+        if request is not None:
+            route_paths = {getattr(r, "path", "") for r in request.app.routes}
+        else:
+            from src.backend.main import app as fastapi_app
+            route_paths = {getattr(r, "path", "") for r in fastapi_app.routes}
         now = datetime.now(timezone.utc).isoformat()
+
+        from src.backend.security import redact_secrets
+        from src.backend.telemetry import telemetry, workspace_cache
 
         db_ok = True
         migration_count = 0
+        index_status: dict[str, int] = {
+            "workspaces": 0,
+            "active_messages": 0,
+            "active_blocks": 0,
+            "embeddings": 0,
+            "fts_messages": 0,
+            "fts_blocks": 0,
+        }
+        latest_failed_jobs: list[dict[str, Any]] = []
         try:
             with get_db() as conn:
                 migration_count = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+                index_status["workspaces"] = conn.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
+                index_status["active_messages"] = conn.execute("SELECT COUNT(*) FROM messages WHERE is_deleted = 0").fetchone()[0]
+                index_status["active_blocks"] = conn.execute("SELECT COUNT(*) FROM document_blocks").fetchone()[0]
+                index_status["embeddings"] = conn.execute("SELECT COUNT(*) FROM message_embeddings").fetchone()[0]
+                index_status["fts_messages"] = conn.execute("SELECT COUNT(*) FROM fts_messages").fetchone()[0]
+                index_status["fts_blocks"] = conn.execute("SELECT COUNT(*) FROM fts_document_blocks").fetchone()[0]
+
+                for r in conn.execute(
+                    """
+                    SELECT id, workspace_id, source_id, status, error_code, error_message, finished_at
+                    FROM ingestion_jobs
+                    WHERE status = 'failed'
+                    ORDER BY finished_at DESC
+                    LIMIT 5
+                    """
+                ).fetchall():
+                    latest_failed_jobs.append({
+                        "job_type": "ingestion",
+                        "job_id": r["id"],
+                        "workspace_id": r["workspace_id"],
+                        "source_id": r["source_id"],
+                        "error_code": r["error_code"] or "INGESTION_FAILED",
+                        "error_message": redact_secrets(r["error_message"] or "")[:180],
+                        "finished_at": r["finished_at"],
+                    })
+                for r in conn.execute(
+                    """
+                    SELECT id, workspace_id, report_type, status, error_message, finished_at
+                    FROM report_jobs
+                    WHERE status = 'failed'
+                    ORDER BY finished_at DESC
+                    LIMIT 5
+                    """
+                ).fetchall():
+                    latest_failed_jobs.append({
+                        "job_type": "report",
+                        "job_id": r["id"],
+                        "workspace_id": r["workspace_id"],
+                        "report_type": r["report_type"],
+                        "error_code": "REPORT_FAILED",
+                        "error_message": redact_secrets(r["error_message"] or "")[:180],
+                        "finished_at": r["finished_at"],
+                    })
         except Exception:
             db_ok = False
 
@@ -487,5 +546,19 @@ class FeatureRegistry:
             "overall_status": "healthy" if db_ok and all(f["status"] == "active" for f in features_out) else "degraded",
             "features": features_out,
             "providers": providers,
+            "index_status": index_status,
+            "cache": workspace_cache.stats(),
+            "telemetry": telemetry.snapshot(),
+            "security": {
+                "deployment_mode": "token_protected" if settings.APP_AUTH_TOKEN else "local_single_user",
+                "auth_token_configured": bool(settings.APP_AUTH_TOKEN),
+                "rate_limit_enabled": settings.RATE_LIMIT_ENABLED,
+                "rate_limit_rpm": settings.RATE_LIMIT_RPM,
+                "max_upload_size_mb": settings.MAX_UPLOAD_SIZE_MB,
+                "max_zip_uncompressed_mb": settings.MAX_ZIP_UNCOMPRESSED_MB,
+                "max_pdf_pages": settings.MAX_PDF_PAGES,
+                "workspace_isolation_note": "Workspaces enforce strict logical data isolation on every DB/storage path; local workspace IDs are not multi-user auth unless APP_AUTH_TOKEN is enabled.",
+            },
+            "latest_failed_jobs": latest_failed_jobs[:10],
             "registered_actions_count": len(ACTION_DEFINITIONS),
         }

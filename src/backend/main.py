@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from src.backend.config import settings
 from src.backend.database import init_db
 from src.backend.models.common import ErrorResponse
+from src.backend.security import rate_limiter, redact_secrets
+from src.backend.telemetry import correlation_id_ctx, telemetry
 from src.backend.routers import health, workspaces, sources, evidence, retrieval, assistant, intelligence, temporal, graph, execution, signals, workflows, reports
 
 @asynccontextmanager
@@ -35,12 +37,50 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def attach_request_id(request: Request, call_next):
+    async def security_and_correlation_middleware(request: Request, call_next):
         req_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
         request.state.request_id = req_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = req_id
-        return response
+        token = correlation_id_ctx.set(req_id)
+        try:
+            path = request.url.path
+
+            # Optional bearer authentication when deployed beyond localhost
+            if settings.APP_AUTH_TOKEN and path.startswith("/api/workspaces"):
+                auth_hdr = request.headers.get("Authorization", "")
+                if auth_hdr != f"Bearer {settings.APP_AUTH_TOKEN}":
+                    return JSONResponse(
+                        status_code=401,
+                        content=ErrorResponse(
+                            error_code="UNAUTHORIZED",
+                            message="Valid Bearer token required when APP_AUTH_TOKEN is configured.",
+                            request_id=req_id,
+                        ).model_dump(),
+                    )
+
+            # In-process sliding-window rate limiting on /api/ routes (skips health probes)
+            if settings.RATE_LIMIT_ENABLED and path.startswith("/api/") and not path.startswith("/api/health"):
+                client_ip = request.client.host if request.client else "local"
+                allowed, retry_after = rate_limiter.allow(client_ip)
+                if not allowed:
+                    telemetry.incr("rate_limited_count")
+                    return JSONResponse(
+                        status_code=429,
+                        headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+                        content=ErrorResponse(
+                            error_code="RATE_LIMITED",
+                            message=f"Rate limit exceeded ({settings.RATE_LIMIT_RPM} req/min). Retry in {retry_after}s.",
+                            request_id=req_id,
+                        ).model_dump(),
+                    )
+
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Cache-Control"] = "no-store" if path.startswith("/api/") else response.headers.get("Cache-Control", "")
+            return response
+        finally:
+            correlation_id_ctx.reset(token)
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
@@ -66,6 +106,12 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
         req_id = getattr(request.state, "request_id", None)
+        telemetry.log_event(
+            "unhandled_exception",
+            level="ERROR",
+            status="INTERNAL_ERROR",
+            meta={"path": request.url.path, "error": redact_secrets(str(exc))},
+        )
         envelope = ErrorResponse(
             error_code="INTERNAL_ERROR",
             message="An unexpected internal error occurred.",

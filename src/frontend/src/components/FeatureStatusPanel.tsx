@@ -98,6 +98,53 @@ export const FeatureStatusPanel: React.FC = () => {
               ))}
             </div>
           </div>
+
+          {(diag.index_status || diag.telemetry || diag.security) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {diag.index_status && (
+                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Index &amp; Cache Status</h3>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {Object.entries(diag.index_status).map(([k, v]) => (
+                      <div key={k} className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 flex justify-between">
+                        <span className="text-slate-400">{k}</span>
+                        <span className="font-mono text-slate-200">{v}</span>
+                      </div>
+                    ))}
+                    {diag.cache && (
+                      <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 flex justify-between">
+                        <span className="text-slate-400">cache_entries</span>
+                        <span className="font-mono text-slate-200">{diag.cache.entries}/{diag.cache.max_entries}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {diag.telemetry && (
+                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Observability Counters &amp; Failed Jobs</h3>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {Object.entries(diag.telemetry.counters).map(([k, v]) => (
+                      <div key={k} className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 flex justify-between">
+                        <span className="text-slate-400">{k}</span>
+                        <span className="font-mono text-slate-200">{v}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {diag.latest_failed_jobs && diag.latest_failed_jobs.length > 0 && (
+                    <div className="pt-2 space-y-1 text-[11px]">
+                      {diag.latest_failed_jobs.map((fj) => (
+                        <div key={fj.job_id} className="bg-rose-950/40 border border-rose-800/60 rounded-lg px-2.5 py-1.5 text-rose-200">
+                          [{fj.job_type}] {fj.error_code}: {fj.error_message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

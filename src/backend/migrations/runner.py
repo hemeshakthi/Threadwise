@@ -993,6 +993,29 @@ def migrate_012_phase14(cursor: sqlite3.Cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_report_exports_rid ON report_exports(report_id);")
 
 
+@migration(13, "phase16_hardening_cache_and_indexes")
+def migrate_013_phase16(cursor: sqlite3.Cursor):
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS workspace_cache_state (
+        workspace_id TEXT PRIMARY KEY,
+        data_version INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_ws_active_ts ON messages(workspace_id, is_deleted, occurred_at);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_embeddings_ws_model ON message_embeddings(workspace_id, model_name, model_version);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_ws_status ON ingestion_jobs(workspace_id, status, created_at);")
+    _add_column_if_missing(cursor, "ingestion_jobs", "error_code TEXT")
+    _add_column_if_missing(cursor, "ingestion_jobs", "last_checkpoint INTEGER NOT NULL DEFAULT 0")
+
+
+@migration(14, "phase16_embedding_join_indexes")
+def migrate_014_phase16_indexes(cursor: sqlite3.Cursor):
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_embeddings_msg_id ON message_embeddings(message_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_embeddings_blk_id ON message_embeddings(block_id);")
+
+
 def run_migrations(conn: sqlite3.Connection) -> list[str]:
     """Executes all pending migrations in order inside a transaction."""
     cursor = conn.cursor()

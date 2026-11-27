@@ -901,4 +901,16 @@ export interface FeatureDiagnosticsResponse {
     status: 'active' | 'unavailable';
   }>;
   providers: Record<string, any>;
+  index_status?: Record<string, number>;
+  cache?: { entries: number; max_entries: number };
+  telemetry?: { counters: Record<string, number>; stage_timings_ms: Record<string, any> };
+  security?: Record<string, any>;
+  latest_failed_jobs?: Array<{
+    job_type: string;
+    job_id: string;
+    workspace_id: string;
+    error_code: string;
+    error_message: string;
+    finished_at?: string;
+  }>;
 }

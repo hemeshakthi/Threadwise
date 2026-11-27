@@ -147,6 +147,8 @@ def extract_image_with_real_provider(file_path: Path) -> tuple[list[DocumentBloc
     if mode in ("auto", "gemini") and settings.GEMINI_API_KEY:
         try:
             import httpx
+            from src.backend.security import redact_secrets
+            from src.backend.telemetry import retry_transient, ResilientServiceError
 
             mime = f"image/{'jpeg' if img_format.lower() in ('jpg', 'jpeg') else img_format.lower()}"
             b64 = base64.b64encode(file_path.read_bytes()).decode("ascii")
@@ -154,18 +156,26 @@ def extract_image_with_real_provider(file_path: Path) -> tuple[list[DocumentBloc
                 "Extract all visible text and structural diagram labels verbatim from this image. "
                 "Include bounding/region description (top/middle/bottom/left/right) and do not invent illegible words."
             )
-            resp = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={settings.GEMINI_API_KEY}",
-                json={
-                    "contents": [{
-                        "parts": [
-                            {"text": prompt},
-                            {"inline_data": {"mime_type": mime, "data": b64}},
-                        ]
-                    }]
-                },
-                timeout=20.0,
-            )
+
+            def _vision_call():
+                resp = httpx.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+                    headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                    json={
+                        "contents": [{
+                            "parts": [
+                                {"text": prompt},
+                                {"inline_data": {"mime_type": mime, "data": b64}},
+                            ]
+                        }]
+                    },
+                    timeout=settings.PROVIDER_TIMEOUT_SEC,
+                )
+                if resp.status_code in (429, 502, 503, 504):
+                    raise ResilientServiceError("PROVIDER_TIMEOUT", f"HTTP {resp.status_code}", retryable=True)
+                return resp
+
+            resp = retry_transient(_vision_call, idempotency_key=f"ocr:{file_path.name}")
             if resp.status_code == 200:
                 text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 if text:
@@ -190,11 +200,12 @@ def extract_image_with_real_provider(file_path: Path) -> tuple[list[DocumentBloc
                         "interpreted",
                     )
         except Exception as exc:
+            from src.backend.security import redact_secrets
             return (
                 [],
                 [
                     f"Image ({width}x{height} {img_format}) stored safely, marked 'not_yet_interpreted' "
-                    f"(Gemini vision request failed: {exc}). Contents are not searchable."
+                    f"(Gemini vision request failed: {redact_secrets(str(exc))}). Contents are not searchable."
                 ],
                 "not_yet_interpreted",
             )

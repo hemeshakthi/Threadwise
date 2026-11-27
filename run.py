@@ -186,6 +186,28 @@ def run_chat_cli(
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
+def run_diagnostics_cli(json_output: bool = False):
+    """Prints live database, model/parser provider, index, cache, and failed-job diagnostics."""
+    settings.init_storage()
+    init_db()
+    from src.backend.services.action_registry import FeatureRegistry
+    diag = FeatureRegistry.get_diagnostics(None)
+    if json_output:
+        print(json.dumps(diag, indent=2, ensure_ascii=False))
+        return
+    print(f"\n=== Project Memory Diagnostics ({diag['overall_status'].upper()}) ===")
+    print(f"Deployment Mode: {diag['security']['deployment_mode']} | Auth Configured: {diag['security']['auth_token_configured']}")
+    print(f"Database: {diag['providers']['database_sqlite']}")
+    print(f"Index Status: {diag['index_status']}")
+    print(f"Cache: {diag['cache']} | Telemetry Counters: {diag['telemetry']['counters']}")
+    print(f"Providers:")
+    for k, v in diag["providers"].items():
+        print(f"  - {k}: {v}")
+    print(f"Latest Failed Jobs ({len(diag['latest_failed_jobs'])}):")
+    for fj in diag["latest_failed_jobs"]:
+        print(f"  - [{fj['job_type']}] {fj['job_id']} | {fj['error_code']} | {fj['error_message']}")
+
+
 def run_server(host: str, port: int):
     """Launches the FastAPI backend server."""
     import uvicorn
@@ -224,6 +246,11 @@ def main():
         help="Skip interactive prompt after ingestion"
     )
     arg_parser.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Inspect database health, installed models/parsers, index counts, cache stats, and recent job failures"
+    )
+    arg_parser.add_argument(
         "--serve",
         action="store_true",
         help="Run the FastAPI application server"
@@ -251,6 +278,8 @@ def main():
             json_output=args.json,
             no_interactive=args.no_interactive,
         )
+    elif args.diagnostics:
+        run_diagnostics_cli(json_output=args.json)
     elif args.serve:
         run_server(args.host, args.port)
     else:

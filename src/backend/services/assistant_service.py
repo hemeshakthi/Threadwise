@@ -1,10 +1,13 @@
 import json
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 from src.backend.config import settings
 from src.backend.database import get_db
+from src.backend.security import format_grounded_llm_prompt, redact_secrets
+from src.backend.telemetry import ResilientServiceError, retry_transient, telemetry
 from src.backend.models.assistant import (
     AnswerClaim,
     AnswerStatus,
@@ -276,33 +279,69 @@ class AssistantOrchestrator:
     def _optional_llm_draft(question: str, language: str, citations: list[ResolvedCitation]) -> str | None:
         """
         Optional bounded LLM drafting ONLY when a provider API key is configured.
-        Strictly constrained to retrieved evidence; never invents timestamps or senders.
+        Strictly isolates untrusted source excerpts via <UNTRUSTED_SOURCE_DATA> fences,
+        uses header-based auth (never query-string keys), retries transient failures cleanly,
+        and falls back cleanly without corrupting canonical state.
         """
         if not settings.GEMINI_API_KEY and not settings.OPENAI_API_KEY:
             return None
 
-        evidence_block = "\n".join(
-            f"[{c.evidence_id}] {c.raw_timestamp or c.occurred_at} - {c.sender or 'Document'}: {c.exact_excerpt}"
+        evidence_pairs = [
+            (
+                c.evidence_id,
+                f"{c.raw_timestamp or c.occurred_at} - {c.sender or 'Document'}: {c.exact_excerpt}",
+            )
             for c in citations[:8]
-        )
+        ]
         lang_instr = "Respond in clear Hinglish." if language == "hinglish" else "Respond in clear English."
-        prompt = (
-            f"Answer the user question strictly using ONLY the verified evidence lines below. "
-            f"Do NOT extrapolate planned dates as completed facts. {lang_instr}\n\n"
-            f"Question: {question}\n\nEvidence:\n{evidence_block}\n\nConcise grounded answer:"
-        )
+        prompt = format_grounded_llm_prompt(question, evidence_pairs, lang_instr)
+        t0 = time.perf_counter()
         try:
             import httpx
             if settings.GEMINI_API_KEY:
-                resp = httpx.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={settings.GEMINI_API_KEY}",
-                    json={"contents": [{"parts": [{"text": prompt}]}]},
-                    timeout=10.0,
-                )
-                if resp.status_code == 200:
+                def _call_gemini():
+                    resp = httpx.post(
+                        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+                        headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                        json={"contents": [{"parts": [{"text": prompt}]}]},
+                        timeout=settings.PROVIDER_TIMEOUT_SEC,
+                    )
+                    if resp.status_code in (429, 502, 503, 504):
+                        raise ResilientServiceError(
+                            "PROVIDER_RATE_LIMIT" if resp.status_code == 429 else "PROVIDER_TIMEOUT",
+                            f"LLM provider returned HTTP {resp.status_code}",
+                            retryable=True,
+                            status_code=resp.status_code,
+                        )
+                    if resp.status_code != 200:
+                        raise ResilientServiceError(
+                            "PROVIDER_ERROR",
+                            f"LLM provider returned HTTP {resp.status_code}",
+                            retryable=False,
+                            status_code=resp.status_code,
+                        )
                     data = resp.json()
-                    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        except Exception:
+                    try:
+                        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+                        raise ResilientServiceError(
+                            "MALFORMED_MODEL_OUTPUT",
+                            "LLM returned malformed JSON structure.",
+                            retryable=False,
+                            status_code=502,
+                        ) from exc
+
+                text = retry_transient(_call_gemini, idempotency_key=f"llm:{hash(prompt)}")
+                telemetry.record_timing("llm_ms", round((time.perf_counter() - t0) * 1000, 3))
+                return text
+        except Exception as exc:
+            telemetry.record_timing("llm_ms", round((time.perf_counter() - t0) * 1000, 3))
+            telemetry.log_event(
+                "llm_optional_fallback",
+                level="WARNING",
+                status=getattr(exc, "error_code", "PROVIDER_ERROR"),
+                meta={"error": redact_secrets(str(exc))},
+            )
             return None
         return None
 
@@ -918,6 +957,21 @@ class AssistantOrchestrator:
             ] if result_status != AnswerStatus.NOT_FOUND else [
                 {"id": "find_knowledge_gaps", "label": "Find Knowledge Gaps", "target_tab": "overview"},
             ]
+        )
+
+        telemetry.incr("query_count")
+        if result_status == AnswerStatus.NOT_FOUND:
+            telemetry.incr("abstention_count")
+        telemetry.log_event(
+            "assistant_answer_persisted",
+            workspace_id=workspace_id,
+            status=result_status.value,
+            meta={
+                "route": "+".join(route_used),
+                "citation_count": len(citations),
+                "claim_count": len(claims),
+                "language": language,
+            },
         )
 
         return AskResponse(

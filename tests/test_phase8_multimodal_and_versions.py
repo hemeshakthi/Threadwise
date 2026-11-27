@@ -157,7 +157,7 @@ def test_validation_empty_oversize_malformed_and_unsupported(phase8_env):
     settings.MAX_UPLOAD_SIZE_MB = 1
     big_bytes = b"A" * (1024 * 1024 + 64)
     r_big = client.post(f"/api/workspaces/{ws.id}/sources/upload", files={"file": ("huge.txt", big_bytes, "text/plain")})
-    assert r_big.status_code == 400
+    assert r_big.status_code in (400, 413)
     assert "exceeds limit" in r_big.json()["message"].lower()
     settings.MAX_UPLOAD_SIZE_MB = 50
 

@@ -16,8 +16,19 @@ class Settings(BaseSettings):
     DATA_DIR: Path = REPO_ROOT / "data" / "storage"
     DATABASE_PATH: Path = REPO_ROOT / "data" / "storage" / "project_memory.db"
     
-    # Ingestion constraints
+    # Ingestion & security constraints
     MAX_UPLOAD_SIZE_MB: int = 50
+    MAX_ZIP_UNCOMPRESSED_MB: int = 200
+    MAX_ZIP_FILES: int = 100
+    MAX_ZIP_COMPRESSION_RATIO: int = 100
+    MAX_PDF_PAGES: int = 500
+    MAX_XLSX_ROWS: int = 50000
+    EMBEDDING_BATCH_SIZE: int = 512
+    PROVIDER_TIMEOUT_SEC: float = 12.0
+    PROVIDER_MAX_RETRIES: int = 3
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_RPM: int = 300
+    APP_AUTH_TOKEN: str | None = None  # Optional bearer auth when exposed beyond localhost
     SUPPORTED_EXTENSIONS: list[str] = [
         ".txt", ".zip", ".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".md", ".markdown",
         ".json", ".png", ".jpg", ".jpeg", ".webp",

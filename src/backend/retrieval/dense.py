@@ -1,5 +1,6 @@
 import hashlib
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -8,6 +9,7 @@ from src.backend.config import settings
 from src.backend.database import get_db
 from src.backend.models.retrieval import ParsedQuery, RetrievedCandidate
 from src.backend.retrieval.lexical import STOPWORDS
+from src.backend.telemetry import telemetry, workspace_cache
 
 CONCEPT_ANCHORS: list[tuple[str, set[str]]] = [
     ("concept_complete", {"done", "finished", "finish", "completed", "complete", "merged", "ready", "khatam", "khatm"}),
@@ -135,18 +137,19 @@ class DenseRetriever:
     @staticmethod
     def sync_workspace_embeddings(workspace_id: str, embedder=None) -> int:
         """
-        Incrementally computes and persists embeddings for all active messages and
-        document blocks in the workspace that lack vectors for (model_name, model_version).
+        Incrementally computes and persists embeddings in bounded batches (EMBEDDING_BATCH_SIZE)
+        for active messages and document blocks lacking vectors for (model_name, model_version).
         Returns count of newly embedded items.
         """
+        t0 = time.perf_counter()
         emb = embedder or get_embedder()
         now = datetime.now(timezone.utc).isoformat()
+        batch_size = max(32, settings.EMBEDDING_BATCH_SIZE)
         added = 0
 
         with get_db() as conn:
             cursor = conn.cursor()
 
-            # Find unembedded active messages
             cursor.execute(
                 """
                 SELECT m.id, m.source_id, m.sender, m.content
@@ -167,25 +170,28 @@ class DenseRetriever:
             )
             missing_msgs = cursor.fetchall()
 
-            if missing_msgs:
-                texts = [f"{r['sender'] or ''}: {r['content']}" for r in missing_msgs]
+            for start in range(0, len(missing_msgs), batch_size):
+                chunk = missing_msgs[start:start + batch_size]
+                texts = [f"{r['sender'] or ''}: {r['content']}" for r in chunk]
                 vectors = emb.encode(texts)
-                for r, vec in zip(missing_msgs, vectors):
-                    cursor.execute(
-                        """
-                        INSERT INTO message_embeddings (
-                            id, workspace_id, source_id, message_id, block_id,
-                            model_name, model_version, dim, vector_blob, recorded_at
-                        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            str(uuid.uuid4()), workspace_id, r["source_id"], r["id"],
-                            emb.model_name, emb.model_version, emb.dim, vec.tobytes(), now
-                        )
+                rows_to_insert = [
+                    (
+                        str(uuid.uuid4()), workspace_id, r["source_id"], r["id"],
+                        emb.model_name, emb.model_version, emb.dim, vec.tobytes(), now
                     )
-                    added += 1
+                    for r, vec in zip(chunk, vectors)
+                ]
+                cursor.executemany(
+                    """
+                    INSERT INTO message_embeddings (
+                        id, workspace_id, source_id, message_id, block_id,
+                        model_name, model_version, dim, vector_blob, recorded_at
+                    ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+                added += len(rows_to_insert)
 
-            # Find unembedded active document blocks
             cursor.execute(
                 """
                 SELECT b.id, b.source_id, b.heading, b.content
@@ -204,24 +210,31 @@ class DenseRetriever:
             )
             missing_blocks = cursor.fetchall()
 
-            if missing_blocks:
-                texts = [f"{r['heading'] or ''}: {r['content']}" for r in missing_blocks]
+            for start in range(0, len(missing_blocks), batch_size):
+                chunk = missing_blocks[start:start + batch_size]
+                texts = [f"{r['heading'] or ''}: {r['content']}" for r in chunk]
                 vectors = emb.encode(texts)
-                for r, vec in zip(missing_blocks, vectors):
-                    cursor.execute(
-                        """
-                        INSERT INTO message_embeddings (
-                            id, workspace_id, source_id, message_id, block_id,
-                            model_name, model_version, dim, vector_blob, recorded_at
-                        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            str(uuid.uuid4()), workspace_id, r["source_id"], r["id"],
-                            emb.model_name, emb.model_version, emb.dim, vec.tobytes(), now
-                        )
+                rows_to_insert = [
+                    (
+                        str(uuid.uuid4()), workspace_id, r["source_id"], r["id"],
+                        emb.model_name, emb.model_version, emb.dim, vec.tobytes(), now
                     )
-                    added += 1
+                    for r, vec in zip(chunk, vectors)
+                ]
+                cursor.executemany(
+                    """
+                    INSERT INTO message_embeddings (
+                        id, workspace_id, source_id, message_id, block_id,
+                        model_name, model_version, dim, vector_blob, recorded_at
+                    ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+                added += len(rows_to_insert)
 
+        if added > 0:
+            workspace_cache.invalidate_workspace(workspace_id)
+        telemetry.record_timing("embed_sync_ms", round((time.perf_counter() - t0) * 1000, 3))
         return added
 
     @staticmethod
@@ -232,7 +245,18 @@ class DenseRetriever:
         embedder=None
     ) -> list[RetrievedCandidate]:
         emb = embedder or get_embedder()
-        DenseRetriever.sync_workspace_embeddings(workspace_id, emb)
+        cfg_key = f"{emb.model_name}:{emb.model_version}"
+        _, _, already_synced = workspace_cache.get(workspace_id, "embeddings_synced", "ok", cfg_key)
+        if not already_synced:
+            DenseRetriever.sync_workspace_embeddings(workspace_id, emb)
+            workspace_cache.put(
+                workspace_id,
+                workspace_cache.get_data_version(workspace_id),
+                "embeddings_synced",
+                "ok",
+                cfg_key,
+                True,
+            )
 
         q_vec = emb.encode([parsed_query.normalized_query])[0]
         if np.linalg.norm(q_vec) == 0:
@@ -282,6 +306,69 @@ class DenseRetriever:
                 msg_params.append(parsed_query.date_range.end_iso)
 
         scored: list[tuple[float, RetrievedCandidate]] = []
+        unfiltered = not (parsed_query.source_ids or parsed_query.source_type or parsed_query.senders or parsed_query.date_range)
+
+        if unfiltered:
+            cached_bundle, ver, hit = workspace_cache.get(workspace_id, "dense_matrix", "full", cfg_key)
+            if hit and cached_bundle is not None:
+                m_mat, m_meta, b_mat, b_meta = cached_bundle
+                if m_mat is not None and len(m_meta) > 0:
+                    sims = m_mat @ q_vec
+                    top_idx = np.argsort(-sims)[:max(top_k * 3, 40)]
+                    for idx in top_idx:
+                        sim_val = float(sims[idx])
+                        if sim_val >= 0.25:
+                            r = m_meta[int(idx)]
+                            scored.append((
+                                sim_val,
+                                RetrievedCandidate(
+                                    target_type="message",
+                                    source_id=r[0],
+                                    source_filename=r[1],
+                                    message_id=r[2],
+                                    sender=r[3],
+                                    occurred_at=r[4],
+                                    raw_timestamp=r[5],
+                                    line_start=r[6],
+                                    line_end=r[7],
+                                    excerpt=r[8],
+                                    dense_score=round(sim_val, 4),
+                                    final_score=round(sim_val, 4),
+                                    matched_routes=[f"dense_{emb.model_name}"]
+                                )
+                            ))
+                if b_mat is not None and len(b_meta) > 0:
+                    sims = b_mat @ q_vec
+                    top_idx = np.argsort(-sims)[:max(top_k * 2, 25)]
+                    for idx in top_idx:
+                        sim_val = float(sims[idx])
+                        if sim_val >= 0.25:
+                            r = b_meta[int(idx)]
+                            scored.append((
+                                sim_val,
+                                RetrievedCandidate(
+                                    target_type="document_block",
+                                    source_id=r[0],
+                                    source_filename=r[1],
+                                    block_id=r[2],
+                                    page_number=r[3],
+                                    slide_number=r[4],
+                                    sheet_name=r[5],
+                                    cell_range=r[6],
+                                    heading=r[7],
+                                    excerpt=r[8],
+                                    dense_score=round(sim_val, 4),
+                                    final_score=round(sim_val, 4),
+                                    matched_routes=[f"dense_{emb.model_name}"]
+                                )
+                            ))
+                scored.sort(key=lambda x: x[0], reverse=True)
+                return [item for _, item in scored[:top_k]]
+
+        m_mat_cache = None
+        m_meta_cache: list[tuple] = []
+        b_mat_cache = None
+        b_meta_cache: list[tuple] = []
 
         with get_db() as conn:
             cursor = conn.cursor()
@@ -303,10 +390,22 @@ class DenseRetriever:
             msg_rows = cursor.fetchall()
             if msg_rows:
                 mat = np.vstack([np.frombuffer(r["vector_blob"], dtype=np.float32) for r in msg_rows])
+                if unfiltered:
+                    m_mat_cache = mat
+                    m_meta_cache = [
+                        (
+                            r["source_id"], r["source_filename"], r["message_id"],
+                            r["sender"], r["occurred_at"], r["raw_timestamp"],
+                            r["line_start"], r["line_end"], r["content"]
+                        )
+                        for r in msg_rows
+                    ]
                 sims = mat @ q_vec
-                for r, sim in zip(msg_rows, sims):
-                    sim_val = float(sim)
+                top_idx = np.argsort(-sims)[:max(top_k * 3, 40)]
+                for idx in top_idx:
+                    sim_val = float(sims[idx])
                     if sim_val >= 0.25:
+                        r = msg_rows[int(idx)]
                         scored.append((
                             sim_val,
                             RetrievedCandidate(
@@ -344,10 +443,22 @@ class DenseRetriever:
                 blk_rows = cursor.fetchall()
                 if blk_rows:
                     mat = np.vstack([np.frombuffer(r["vector_blob"], dtype=np.float32) for r in blk_rows])
+                    if unfiltered:
+                        b_mat_cache = mat
+                        b_meta_cache = [
+                            (
+                                r["source_id"], r["source_filename"], r["block_id"],
+                                r["page_number"], r["slide_number"], r["sheet_name"],
+                                r["cell_range"], r["heading"], r["content"]
+                            )
+                            for r in blk_rows
+                        ]
                     sims = mat @ q_vec
-                    for r, sim in zip(blk_rows, sims):
-                        sim_val = float(sim)
+                    top_idx = np.argsort(-sims)[:max(top_k * 2, 25)]
+                    for idx in top_idx:
+                        sim_val = float(sims[idx])
                         if sim_val >= 0.25:
+                            r = blk_rows[int(idx)]
                             scored.append((
                                 sim_val,
                                 RetrievedCandidate(
@@ -366,6 +477,17 @@ class DenseRetriever:
                                     matched_routes=[f"dense_{emb.model_name}"]
                                 )
                             ))
+
+        if unfiltered:
+            ver_now = workspace_cache.get_data_version(workspace_id)
+            workspace_cache.put(
+                workspace_id,
+                ver_now,
+                "dense_matrix",
+                "full",
+                cfg_key,
+                (m_mat_cache, m_meta_cache, b_mat_cache, b_meta_cache),
+            )
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item for _, item in scored[:top_k]]

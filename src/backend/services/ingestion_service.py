@@ -1,12 +1,14 @@
 import hashlib
 import json
+import time
 import uuid
 import shutil
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from src.backend.config import settings
 from src.backend.database import get_db
+from src.backend.security import redact_secrets, safe_extract_zip, validate_upload_security
+from src.backend.telemetry import telemetry, workspace_cache
 from src.backend.models.source import SourceResponse, SourceVersionResponse, IngestionReport
 from src.backend.models.message import ParserResult
 from src.backend.parsers.whatsapp import WhatsAppParser
@@ -113,19 +115,11 @@ class IngestionService:
         Changed content with same filename creates a new SourceVersion while preserving history.
         If version order is ambiguous, retains the previous authoritative version until user confirms.
         """
-        # 1. Validation
+        # 1. Validation (extension, size, MIME, magic-byte signature, traversal)
+        t_ingest_start = time.perf_counter()
+        telemetry.incr("ingestion_count")
+        safe_filename = validate_upload_security(filename, file_bytes, mime_type)
         file_size = len(file_bytes)
-        if file_size == 0:
-            raise ValueError(f"Uploaded file '{filename}' is empty (0 bytes).")
-        max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-        if file_size > max_bytes:
-            raise ValueError(f"File size ({file_size} bytes) exceeds limit of {settings.MAX_UPLOAD_SIZE_MB}MB.")
-
-        safe_filename = Path(filename).name
-        suffix = Path(safe_filename).suffix.lower()
-        if suffix not in settings.SUPPORTED_EXTENSIONS:
-            supported_str = ", ".join(settings.SUPPORTED_EXTENSIONS)
-            raise ValueError(f"Unsupported file format '{suffix}'. Supported formats: {supported_str}")
 
         content_hash = cls._compute_hash(file_bytes)
         file_type = cls._detect_file_type(safe_filename, file_bytes)
@@ -210,12 +204,14 @@ class IngestionService:
 
         parse_target = file_path
         if file_type == "zip":
-            with zipfile.ZipFile(file_path, "r") as zf:
-                zf.extractall(version_dir)
-                txt_candidates = list(version_dir.glob("*.txt"))
-                if txt_candidates:
-                    parse_target = txt_candidates[0]
+            try:
+                extracted_txt = safe_extract_zip(file_path, version_dir)
+                if extracted_txt:
+                    parse_target = extracted_txt
                     file_type = "whatsapp"
+            except Exception:
+                shutil.rmtree(version_dir, ignore_errors=True)
+                raise
 
         with get_db() as conn:
             cursor = conn.cursor()
@@ -271,15 +267,18 @@ class IngestionService:
                 (job_id, workspace_id, source_id, version_id, PARSER_VERSION, now)
             )
 
-        # 4. Parsing
+        # 4. Parsing & Timing
         parse_result: ParserResult
         try:
+            t_parse_start = time.perf_counter()
             if file_type == "whatsapp":
                 parser = WhatsAppParser()
                 parse_result = parser.parse(parse_target)
             else:
                 parser = DocumentParser()
                 parse_result = parser.parse(parse_target)
+            parse_ms = round((time.perf_counter() - t_parse_start) * 1000, 3)
+            telemetry.record_timing("parse_ms", parse_ms)
 
             warnings_list = list(parse_result.warnings)
             if is_ambiguous:
@@ -288,9 +287,57 @@ class IngestionService:
                     f"retained v{version_number - 1} as authoritative until user confirmation."
                 )
 
-            # 5. Store Immutable Messages / Blocks & Update FTS5 (only index active authoritative version into FTS5!)
+            # 5. Store Immutable Messages / Blocks & Update FTS5 in batches
+            t_db_start = time.perf_counter()
             recorded_at = datetime.now(timezone.utc).isoformat()
             total_records = len(parse_result.messages) + len(parse_result.blocks)
+
+            msg_rows: list[tuple] = []
+            fts_msg_rows: list[tuple] = []
+            inserted_msgs: list[tuple[str, str, str | None]] = []
+            for msg in parse_result.messages:
+                msg_id = str(uuid.uuid4())
+                occurred_at = msg.parsed_timestamp or msg.raw_timestamp
+                lang = detect_message_language(msg.content)
+                normalized_text = normalize_multilingual_text(msg.content)
+                msg_rows.append((
+                    msg_id, source_id, version_id, workspace_id, msg.line_start, msg.line_end,
+                    msg.raw_timestamp, occurred_at, msg.parsed_timestamp, recorded_at,
+                    msg.sender, msg.content, normalized_text, lang,
+                    msg.message_type, 1 if msg.is_system else 0, 1 if msg.is_media else 0,
+                    1 if msg.is_deleted else 0, 1 if msg.is_edited else 0,
+                    msg.reply_to, json.dumps(msg.metadata)
+                ))
+                inserted_msgs.append((msg_id, msg.content, occurred_at))
+                if make_authoritative:
+                    fts_msg_rows.append((msg_id, source_id, workspace_id, msg.sender or "", normalized_text))
+
+            rx_rows: list[tuple] = []
+            for msg in parse_result.messages:
+                rx = msg.metadata.get("reaction_event")
+                if rx:
+                    t_excerpt = rx.get("target_excerpt", "")
+                    target_msg_id = next(
+                        (mid for mid, mtxt, _ in inserted_msgs if t_excerpt and t_excerpt.lower() in mtxt.lower() and mid != ""),
+                        None,
+                    )
+                    rx_rows.append((
+                        str(uuid.uuid4()), workspace_id, source_id, version_id, target_msg_id,
+                        t_excerpt, rx["reacting_user"], rx["emoji"],
+                        msg.parsed_timestamp or msg.raw_timestamp, msg.content, recorded_at,
+                    ))
+
+            blk_rows: list[tuple] = []
+            fts_blk_rows: list[tuple] = []
+            for blk in parse_result.blocks:
+                blk_id = str(uuid.uuid4())
+                blk_rows.append((
+                    blk_id, source_id, version_id, workspace_id, blk.block_type, blk.page_number,
+                    blk.slide_number, blk.sheet_name, blk.cell_range, blk.heading,
+                    blk.content, recorded_at, json.dumps(blk.metadata)
+                ))
+                if make_authoritative:
+                    fts_blk_rows.append((blk_id, source_id, workspace_id, blk.heading or "", blk.content))
 
             with get_db() as conn:
                 cursor = conn.cursor()
@@ -299,13 +346,8 @@ class IngestionService:
                     cursor.execute("DELETE FROM fts_messages WHERE source_id = ? AND workspace_id = ?", (source_id, workspace_id))
                     cursor.execute("DELETE FROM fts_document_blocks WHERE source_id = ? AND workspace_id = ?", (source_id, workspace_id))
 
-                inserted_msgs: list[tuple[str, str, str | None]] = []
-                for msg in parse_result.messages:
-                    msg_id = str(uuid.uuid4())
-                    occurred_at = msg.parsed_timestamp or msg.raw_timestamp
-                    lang = detect_message_language(msg.content)
-                    normalized_text = normalize_multilingual_text(msg.content)
-                    cursor.execute(
+                if msg_rows:
+                    cursor.executemany(
                         """
                         INSERT INTO messages (
                             id, source_id, source_version_id, workspace_id, line_start, line_end,
@@ -315,71 +357,38 @@ class IngestionService:
                             reply_to, metadata_json
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (
-                            msg_id, source_id, version_id, workspace_id, msg.line_start, msg.line_end,
-                            msg.raw_timestamp, occurred_at, msg.parsed_timestamp, recorded_at,
-                            msg.sender, msg.content, normalized_text, lang,
-                            msg.message_type, 1 if msg.is_system else 0, 1 if msg.is_media else 0,
-                            1 if msg.is_deleted else 0, 1 if msg.is_edited else 0,
-                            msg.reply_to, json.dumps(msg.metadata)
-                        )
+                        msg_rows,
                     )
-                    inserted_msgs.append((msg_id, msg.content, occurred_at))
-                    if make_authoritative:
-                        cursor.execute(
-                            """
-                            INSERT INTO fts_messages (message_id, source_id, workspace_id, sender, content)
-                            VALUES (?, ?, ?, ?, ?)
-                            """,
-                            (msg_id, source_id, workspace_id, msg.sender or "", normalized_text)
-                        )
-
-                # Store explicit reaction events only when parsed from export
-                for msg in parse_result.messages:
-                    rx = msg.metadata.get("reaction_event")
-                    if rx:
-                        t_excerpt = rx.get("target_excerpt", "")
-                        target_msg_id = next(
-                            (mid for mid, mtxt, _ in inserted_msgs if t_excerpt and t_excerpt.lower() in mtxt.lower() and mid != ""),
-                            None,
-                        )
-                        cursor.execute(
-                            """
-                            INSERT INTO message_reactions (
-                                id, workspace_id, source_id, source_version_id, target_message_id,
-                                target_excerpt, reacting_user, emoji, occurred_at, raw_line, recorded_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                str(uuid.uuid4()), workspace_id, source_id, version_id, target_msg_id,
-                                t_excerpt, rx["reacting_user"], rx["emoji"],
-                                msg.parsed_timestamp or msg.raw_timestamp, msg.content, recorded_at,
-                            ),
-                        )
-
-                for blk in parse_result.blocks:
-                    blk_id = str(uuid.uuid4())
-                    cursor.execute(
+                if fts_msg_rows:
+                    cursor.executemany(
+                        "INSERT INTO fts_messages (message_id, source_id, workspace_id, sender, content) VALUES (?, ?, ?, ?, ?)",
+                        fts_msg_rows,
+                    )
+                if rx_rows:
+                    cursor.executemany(
+                        """
+                        INSERT INTO message_reactions (
+                            id, workspace_id, source_id, source_version_id, target_message_id,
+                            target_excerpt, reacting_user, emoji, occurred_at, raw_line, recorded_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rx_rows,
+                    )
+                if blk_rows:
+                    cursor.executemany(
                         """
                         INSERT INTO document_blocks (
                             id, source_id, source_version_id, workspace_id, block_type, page_number,
                             slide_number, sheet_name, cell_range, heading, content, recorded_at, metadata_json
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (
-                            blk_id, source_id, version_id, workspace_id, blk.block_type, blk.page_number,
-                            blk.slide_number, blk.sheet_name, blk.cell_range, blk.heading,
-                            blk.content, recorded_at, json.dumps(blk.metadata)
-                        )
+                        blk_rows,
                     )
-                    if make_authoritative:
-                        cursor.execute(
-                            """
-                            INSERT INTO fts_document_blocks (block_id, source_id, workspace_id, heading, content)
-                            VALUES (?, ?, ?, ?, ?)
-                            """,
-                            (blk_id, source_id, workspace_id, blk.heading or "", blk.content)
-                        )
+                if fts_blk_rows:
+                    cursor.executemany(
+                        "INSERT INTO fts_document_blocks (block_id, source_id, workspace_id, heading, content) VALUES (?, ?, ?, ?, ?)",
+                        fts_blk_rows,
+                    )
 
                 status = "partially_processed" if warnings_list else "completed"
                 interp_status = parse_result.interpretation_status
@@ -402,11 +411,15 @@ class IngestionService:
                 cursor.execute(
                     """
                     UPDATE ingestion_jobs
-                    SET status = ?, total_records = ?, processed_records = ?, warnings_json = ?, finished_at = ?
+                    SET status = ?, total_records = ?, processed_records = ?, last_checkpoint = ?, warnings_json = ?, finished_at = ?
                     WHERE id = ?
                     """,
-                    (status, total_records, total_records, json.dumps(warnings_list), finished_at, job_id)
+                    (status, total_records, total_records, total_records, json.dumps(warnings_list), finished_at, job_id)
                 )
+
+            db_ingest_ms = round((time.perf_counter() - t_db_start) * 1000, 3)
+            telemetry.record_timing("db_ingest_ms", db_ingest_ms)
+            workspace_cache.invalidate_workspace(workspace_id)
 
             # Recompute extraction & proactive signals if this workspace already tracks intelligence
             with get_db() as conn:
@@ -424,6 +437,17 @@ class IngestionService:
                         SignalService.recompute_signals(workspace_id)
                 except Exception:
                     pass
+
+            total_ingest_ms = round((time.perf_counter() - t_ingest_start) * 1000, 3)
+            telemetry.record_timing("ingestion_total_ms", total_ingest_ms)
+            telemetry.log_event(
+                "ingestion_completed",
+                workspace_id=workspace_id,
+                source_id=source_id,
+                status=status,
+                timings_ms={"parse_ms": parse_ms, "db_ingest_ms": db_ingest_ms, "total_ms": total_ingest_ms},
+                meta={"file_type": file_type, "version": version_number, "records": total_records, "warnings": len(warnings_list)},
+            )
 
             return IngestionReport(
                 source_id=source_id,
@@ -445,20 +469,32 @@ class IngestionService:
 
         except Exception as e:
             failed_at = datetime.now(timezone.utc).isoformat()
+            safe_err = redact_secrets(str(e))
+            err_code = "UNSUPPORTED_FILE" if "Unsupported" in safe_err else "INGESTION_FAILED"
+            telemetry.incr("ingestion_failures")
+            telemetry.log_event(
+                "ingestion_failed",
+                level="ERROR",
+                workspace_id=workspace_id,
+                source_id=source_id,
+                status="failed",
+                meta={"error_code": err_code, "error": safe_err},
+            )
             with get_db() as conn:
                 cursor = conn.cursor()
                 cursor.execute(
                     "UPDATE sources SET status = 'failed', interpretation_status = 'failed', error_message = ?, updated_at = ? WHERE id = ?",
-                    (str(e), failed_at, source_id)
+                    (safe_err, failed_at, source_id)
                 )
                 cursor.execute(
                     "UPDATE source_versions SET status = 'failed', error_message = ? WHERE id = ?",
-                    (str(e), version_id)
+                    (safe_err, version_id)
                 )
                 cursor.execute(
-                    "UPDATE ingestion_jobs SET status = 'failed', error_message = ?, finished_at = ? WHERE id = ?",
-                    (str(e), failed_at, job_id)
+                    "UPDATE ingestion_jobs SET status = 'failed', error_code = ?, error_message = ?, finished_at = ? WHERE id = ?",
+                    (err_code, safe_err, failed_at, job_id)
                 )
+            workspace_cache.invalidate_workspace(workspace_id)
             raise
 
     @staticmethod
@@ -519,6 +555,7 @@ class IngestionService:
                 (version_id, ver["content_hash"], ver["file_size"], now, source_id, workspace_id),
             )
         cls._rebuild_active_fts_for_source(workspace_id, source_id, version_id)
+        workspace_cache.invalidate_workspace(workspace_id)
         src = cls.get_source(workspace_id, source_id)
         assert src is not None
         return src
@@ -548,12 +585,10 @@ class IngestionService:
         parse_target = storage_path
         file_type = src["file_type"]
         if storage_path.suffix.lower() == ".zip":
-            with zipfile.ZipFile(storage_path, "r") as zf:
-                zf.extractall(storage_path.parent)
-                txts = list(storage_path.parent.glob("*.txt"))
-                if txts:
-                    parse_target = txts[0]
-                    file_type = "whatsapp"
+            extracted_txt = safe_extract_zip(storage_path, storage_path.parent)
+            if extracted_txt:
+                parse_target = extracted_txt
+                file_type = "whatsapp"
 
         parse_result = WhatsAppParser().parse(parse_target) if file_type == "whatsapp" else DocumentParser().parse(parse_target)
         recorded_at = datetime.now(timezone.utc).isoformat()
@@ -611,6 +646,7 @@ class IngestionService:
 
         if src["current_version_id"] == ver["id"]:
             cls._rebuild_active_fts_for_source(workspace_id, source_id, ver["id"])
+        workspace_cache.invalidate_workspace(workspace_id)
 
         return IngestionReport(
             source_id=source_id,
@@ -701,4 +737,6 @@ class IngestionService:
         source_dir = settings.DATA_DIR / "workspaces" / workspace_id / "sources" / source_id
         if source_dir.exists():
             shutil.rmtree(source_dir, ignore_errors=True)
+        if affected:
+            workspace_cache.invalidate_workspace(workspace_id)
         return affected

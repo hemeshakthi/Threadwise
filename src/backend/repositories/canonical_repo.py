@@ -2,6 +2,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from src.backend.database import get_db
+from src.backend.telemetry import workspace_cache
 from src.backend.models.common import ExtractionMethod, ValidationState
 from src.backend.models.canonical import (
     TaskEventCreate,
@@ -264,6 +265,7 @@ class CanonicalRepository:
                 is_user_confirmed=True
             )
         )
+        workspace_cache.invalidate_workspace(workspace_id)
         return proj
 
     @staticmethod
@@ -767,6 +769,7 @@ class CanonicalRepository:
                 is_user_confirmed=True,
             )
         )
+        workspace_cache.invalidate_workspace(workspace_id)
         return proj
 
     @staticmethod
