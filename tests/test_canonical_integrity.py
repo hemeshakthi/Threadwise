@@ -311,3 +311,46 @@ def test_workspace_settings_and_error_envelopes(client):
     bad = client.patch(f"/api/workspaces/{ws.id}/settings", json={"default_language": "invalid_lang"})
     assert bad.status_code == 422
     assert bad.json()["error_code"] == "VALIDATION_ERROR"
+
+def test_resolve_ten_distinct_evidence_ids_against_source(client):
+    ws = WorkspaceService.create_workspace(WorkspaceCreate(name="Ten Citations WS"))
+    raw_lines = Path("data/team_chat.txt").read_text(encoding="utf-8").splitlines()
+    rep = IngestionService.ingest_file(ws.id, "team_chat.txt", Path("data/team_chat.txt").read_bytes())
+
+    target_lines = [4, 12, 17, 33, 41, 49, 56, 71, 84, 90]
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ",".join("?" for _ in target_lines)
+        cursor.execute(
+            f"SELECT id, line_start, line_end FROM messages WHERE workspace_id = ? AND source_id = ? AND line_start IN ({placeholders})",
+            [ws.id, rep.source_id] + target_lines
+        )
+        msg_rows = {r["line_start"]: r for r in cursor.fetchall()}
+
+    assert len(msg_rows) == 10
+
+    for ln in target_lines:
+        row = msg_rows[ln]
+        ev = EvidenceRepository.create_evidence(
+            ws.id, EvidenceReferenceCreate(source_id=rep.source_id, message_id=row["id"])
+        )
+        cit = client.get(f"/api/workspaces/{ws.id}/evidence/{ev.id}").json()
+        assert cit["line_start"] == ln
+        assert cit["source_filename"] == "team_chat.txt"
+        raw_line = raw_lines[ln - 1]
+        # Verify sender and first line of excerpt match raw file line
+        first_excerpt_line = cit["exact_excerpt"].splitlines()[0]
+        assert first_excerpt_line in raw_line
+        if cit["sender"]:
+            assert f" - {cit['sender']}: " in raw_line
+
+def test_cross_workspace_source_and_message_isolation(client):
+    ws_a = WorkspaceService.create_workspace(WorkspaceCreate(name="WS Alpha"))
+    ws_b = WorkspaceService.create_workspace(WorkspaceCreate(name="WS Beta"))
+    rep_a = IngestionService.ingest_file(ws_a.id, "team_chat.txt", Path("data/team_chat.txt").read_bytes())
+
+    # Workspace B cannot see Workspace A's source or messages
+    assert client.get(f"/api/workspaces/{ws_b.id}/sources/{rep_a.source_id}").status_code == 404
+    assert client.get(f"/api/workspaces/{ws_b.id}/sources/{rep_a.source_id}/messages").status_code == 404
+    assert client.delete(f"/api/workspaces/{ws_b.id}/sources/{rep_a.source_id}").status_code == 404
+    assert len(client.get(f"/api/workspaces/{ws_b.id}/sources").json()) == 0

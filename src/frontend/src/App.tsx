@@ -10,6 +10,7 @@ import {
   FolderKanban,
   Activity,
   Layers,
+  AlertCircle,
 } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -18,9 +19,14 @@ export const App: React.FC = () => {
   const [sources, setSources] = useState<Source[]>([]);
   const [activeTab, setActiveTab] = useState<'ingestion' | 'overview'>('ingestion');
   const [latestReport, setLatestReport] = useState<IngestionReport | null>(null);
+  const [appError, setAppError] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
 
-  // Load workspaces on mount
+  // Check health and load workspaces on mount
   useEffect(() => {
+    api.getHealth()
+      .then((h) => setBackendStatus(h.status === 'ok' ? 'online' : 'offline'))
+      .catch(() => setBackendStatus('offline'));
     loadWorkspaces();
   }, []);
 
@@ -40,8 +46,8 @@ export const App: React.FC = () => {
       if (list.length > 0 && !activeWorkspace) {
         setActiveWorkspace(list[0]);
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setAppError(err.message || 'Failed to load workspaces');
     }
   };
 
@@ -49,22 +55,33 @@ export const App: React.FC = () => {
     try {
       const srcList = await api.listSources(wsId);
       setSources(srcList);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setAppError(err.message || 'Failed to load workspace sources');
     }
   };
 
   const handleCreateWorkspace = async (name: string, description: string) => {
-    const created = await api.createWorkspace(name, description);
-    setWorkspaces((prev) => [created, ...prev]);
-    setActiveWorkspace(created);
+    setAppError(null);
+    try {
+      const created = await api.createWorkspace(name, description);
+      setWorkspaces((prev) => [created, ...prev]);
+      setActiveWorkspace(created);
+    } catch (err: any) {
+      setAppError(err.message || 'Failed to create workspace');
+      throw err;
+    }
   };
 
   const handleDeleteWorkspace = async (id: string) => {
-    await api.deleteWorkspace(id);
-    const updated = workspaces.filter((w) => w.id !== id);
-    setWorkspaces(updated);
-    setActiveWorkspace(updated.length > 0 ? updated[0] : null);
+    setAppError(null);
+    try {
+      await api.deleteWorkspace(id);
+      const updated = workspaces.filter((w) => w.id !== id);
+      setWorkspaces(updated);
+      setActiveWorkspace(updated.length > 0 ? updated[0] : null);
+    } catch (err: any) {
+      setAppError(err.message || 'Failed to delete workspace');
+    }
   };
 
   const handleUploaded = async (report: IngestionReport) => {
@@ -77,9 +94,14 @@ export const App: React.FC = () => {
 
   const handleDeleteSource = async (sourceId: string) => {
     if (!activeWorkspace) return;
-    await api.deleteSource(activeWorkspace.id, sourceId);
-    await loadSources(activeWorkspace.id);
-    await loadWorkspaces();
+    setAppError(null);
+    try {
+      await api.deleteSource(activeWorkspace.id, sourceId);
+      await loadSources(activeWorkspace.id);
+      await loadWorkspaces();
+    } catch (err: any) {
+      setAppError(err.message || 'Failed to delete source');
+    }
   };
 
   return (
@@ -104,8 +126,25 @@ export const App: React.FC = () => {
 
           <div className="flex items-center space-x-3">
             <div className="hidden sm:flex items-center space-x-2 bg-slate-800/70 border border-slate-700/60 px-3 py-1.5 rounded-lg text-xs text-slate-300">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>FastAPI & SQLite Engine: <strong>Online</strong></span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  backendStatus === 'online'
+                    ? 'bg-emerald-400 animate-pulse'
+                    : backendStatus === 'offline'
+                    ? 'bg-red-500'
+                    : 'bg-amber-400'
+                }`}
+              ></span>
+              <span>
+                Engine:{' '}
+                <strong>
+                  {backendStatus === 'online'
+                    ? 'Online'
+                    : backendStatus === 'offline'
+                    ? 'Offline'
+                    : 'Checking...'}
+                </strong>
+              </span>
             </div>
           </div>
         </div>
@@ -113,6 +152,17 @@ export const App: React.FC = () => {
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {appError && (
+          <div className="p-3 bg-red-950/50 border border-red-800/70 rounded-xl flex items-center justify-between text-xs text-red-200">
+            <div className="flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+              <span>{appError}</span>
+            </div>
+            <button onClick={() => setAppError(null)} className="text-red-400 hover:text-red-200 font-semibold px-2">
+              Dismiss
+            </button>
+          </div>
+        )}
         {/* Workspace Manager */}
         <WorkspaceSelector
           workspaces={workspaces}

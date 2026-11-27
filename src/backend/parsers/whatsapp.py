@@ -7,14 +7,13 @@ from src.backend.models.message import ChatMessage, ParserResult
 class WhatsAppParser(BaseParser):
     """
     Universal WhatsApp export parser supporting iOS and Android exports,
-    12-hour/24-hour time formats, multiline continuation, system notices,
-    deleted/edited markers, and omitted media.
+    12-hour/24-hour time formats (with or without seconds), multiline continuation,
+    system notices, deleted/edited markers, and omitted media.
     """
 
     # Android patterns (with dash separator):
     # e.g.: 03/10/26, 9:14 PM - Sender: Message
     # or:   03/10/2026, 21:14 - Sender: Message
-    # or:   03/10/26, 9:14 pm - System Message
     ANDROID_PATTERN = re.compile(
         r"^(\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\s+-\s+(.*)$"
     )
@@ -26,17 +25,19 @@ class WhatsAppParser(BaseParser):
         r"^\[(\d{1,2}[/\.-]\d{1,2}[/\.-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[aApP][mM])?)\]\s+(.*)$"
     )
 
-    # System notice markers
+    # System notice markers (only matched on system lines without a clean sender prefix)
     SYSTEM_MARKERS = [
         "Messages and calls are end-to-end encrypted",
         "created group",
         "added you",
         "added ",
-        "left",
-        "removed",
+        " left",
+        "removed ",
         "changed the subject",
         "changed the group",
+        "changed this group",
         "security code changed",
+        "joined using this group",
     ]
 
     def _parse_timestamp(self, date_str: str, time_str: str, is_day_first: bool = True) -> tuple[str | None, bool]:
@@ -47,10 +48,9 @@ class WhatsAppParser(BaseParser):
         date_str = date_str.replace(".", "/").replace("-", "/")
         time_str = time_str.strip()
 
-        # Check if 12-hour or 24-hour
         has_am_pm = bool(re.search(r"[aApP][mM]", time_str))
-        
-        # Normalize time spacing (e.g. "9:14PM" -> "9:14 PM")
+
+        # Normalize spacing before AM/PM (e.g. "9:14PM" -> "9:14 PM")
         time_str = re.sub(r"([aApP][mM])", r" \1", time_str).strip()
         time_str = re.sub(r"\s+", " ", time_str)
 
@@ -69,30 +69,31 @@ class WhatsAppParser(BaseParser):
         else:
             month, day = p1, p2
 
-        # Basic range validation
         if not (1 <= month <= 12 and 1 <= day <= 31):
-            # Try swapping if invalid
             day, month = month, day
             if not (1 <= month <= 12 and 1 <= day <= 31):
                 return None, True
 
-        # Parse time parts
+        has_seconds = (time_str.count(":") == 2)
         try:
             if has_am_pm:
-                t_obj = datetime.strptime(time_str.upper(), "%I:%M %p" if ":" in time_str and len(time_str.split(":")[1].split()[0]) == 2 and not ":" in time_str.split(":")[1] else ("%I:%M:%S %p" if time_str.count(":") == 2 else "%I:%M %p"))
+                fmt = "%I:%M:%S %p" if has_seconds else "%I:%M %p"
+                t_obj = datetime.strptime(time_str.upper(), fmt)
             else:
-                t_obj = datetime.strptime(time_str, "%H:%M:%S" if time_str.count(":") == 2 else "%H:%M")
-            
+                fmt = "%H:%M:%S" if has_seconds else "%H:%M"
+                t_obj = datetime.strptime(time_str, fmt)
+
             dt = datetime(year, month, day, t_obj.hour, t_obj.minute, t_obj.second)
             return dt.isoformat(), is_ambiguous
         except Exception:
             return None, True
 
-    def _determine_date_order(self, lines: list[str]) -> bool:
+    def _determine_date_order(self, lines: list[str]) -> tuple[bool, bool]:
         """
         Scans all message lines in the file to determine if DD/MM or MM/DD is used.
-        If any number > 12 appears in first position, it must be DD/MM.
+        Returns (is_day_first, is_globally_ambiguous).
         """
+        saw_ambiguous = False
         for line in lines:
             m = self.ANDROID_PATTERN.match(line) or self.IOS_PATTERN.match(line)
             if m:
@@ -101,17 +102,42 @@ class WhatsAppParser(BaseParser):
                 if len(parts) >= 2:
                     p1, p2 = parts[0], parts[1]
                     if p1 > 12:
-                        return True  # Definitely DD/MM
+                        return True, False  # Definitely DD/MM
                     if p2 > 12:
-                        return False # Definitely MM/DD
-        return True  # Default to DD/MM (most common in WhatsApp exports)
+                        return False, False # Definitely MM/DD
+                    if p1 != p2:
+                        saw_ambiguous = True
+        return True, saw_ambiguous
+
+    def _is_system_without_sender(self, rest: str) -> tuple[bool, str | None, str]:
+        """
+        Separates 'Sender: Message' from system notices accurately.
+        Never treats a normal user message containing words like 'left' or 'added' as system.
+        """
+        if rest.startswith("Messages and calls are end-to-end encrypted"):
+            return True, None, rest.strip()
+
+        colon_idx = rest.find(": ")
+        if colon_idx == -1:
+            # Handle edge case where message ends with colon like "Sender:"
+            if rest.endswith(":") and not any(sm in rest for sm in self.SYSTEM_MARKERS):
+                return False, rest[:-1].strip(), ""
+            return True, None, rest.strip()
+
+        before_colon = rest[:colon_idx]
+        # If system verb appears BEFORE the colon (e.g. 'Alice changed subject to "X: Y"'), it's a system notice
+        if any(sm in before_colon for sm in self.SYSTEM_MARKERS):
+            return True, None, rest.strip()
+
+        sender = before_colon.strip()
+        content = rest[colon_idx + 2:].strip()
+        return False, sender, content
 
     def parse(self, file_path: Path, **kwargs) -> ParserResult:
         """Parses a WhatsApp export text file line by line."""
         if not file_path.exists():
             raise FileNotFoundError(f"WhatsApp file not found: {file_path}")
 
-        # Read file with UTF-8 encoding (supporting BOM)
         try:
             with open(file_path, "r", encoding="utf-8-sig") as f:
                 raw_lines = f.readlines()
@@ -128,12 +154,17 @@ class WhatsAppParser(BaseParser):
                 warnings=["File is empty."]
             )
 
-        is_day_first = self._determine_date_order(raw_lines)
-        
+        is_day_first, is_globally_ambiguous = self._determine_date_order(raw_lines)
+
         parsed_messages: list[ChatMessage] = []
         participants: set[str] = set()
         warnings: list[str] = []
         skipped_records = 0
+
+        if is_globally_ambiguous:
+            warnings.append(
+                "Date format (DD/MM vs MM/DD) is globally ambiguous because no day > 12 appears in the file; defaulted to DD/MM."
+            )
 
         current_msg: dict | None = None
 
@@ -144,40 +175,31 @@ class WhatsAppParser(BaseParser):
 
             text = current_msg["content"].strip()
             sender = current_msg["sender"]
-            is_system = False
+            is_system = current_msg["is_system"]
             is_media = False
             is_deleted = False
             is_edited = False
-            message_type = "text"
+            message_type = "system" if is_system else "text"
 
-            # Check if edited tag is present
-            if "<This message was edited>" in text:
-                is_edited = True
-                text = text.replace("<This message was edited>", "").strip()
-            elif "This message was edited" in text and len(text) < 40:
-                is_edited = True
+            if not is_system:
+                if "<This message was edited>" in text:
+                    is_edited = True
+                    text = text.replace("<This message was edited>", "").strip()
+                elif "This message was edited" in text and len(text) < 40:
+                    is_edited = True
 
-            # Check if deleted
-            if text in ["This message was deleted", "You deleted this message", "<This message was deleted>"]:
-                is_deleted = True
-                message_type = "deleted"
+                if text in ["This message was deleted", "You deleted this message", "<This message was deleted>"]:
+                    is_deleted = True
+                    message_type = "deleted"
+                elif (
+                    text in ["<Media omitted>", "Media omitted", "<image omitted>", "<video omitted>", "<audio omitted>", "<sticker omitted>", "<document omitted>"]
+                    or re.match(r"^(\[|<)(image|video|audio|sticker|document|media)\s+omitted(\]|>)$", text, re.IGNORECASE)
+                ):
+                    is_media = True
+                    message_type = "media_omitted"
 
-            # Check if media omitted (support both <media omitted> and [image omitted] iOS styles)
-            elif (
-                text in ["<Media omitted>", "Media omitted", "<image omitted>", "<video omitted>", "<audio omitted>", "<sticker omitted>", "<document omitted>"]
-                or re.match(r"^(\[|<)(image|video|audio|sticker|document|media)\s+omitted(\]|>)$", text, re.IGNORECASE)
-            ):
-                is_media = True
-                message_type = "media_omitted"
-
-            # Check if system message
-            elif not sender or any(m in text for m in self.SYSTEM_MARKERS):
-                is_system = True
-                message_type = "system"
-                sender = None
-
-            if sender and not is_system:
-                participants.add(sender)
+                if sender:
+                    participants.add(sender)
 
             msg = ChatMessage(
                 line_start=current_msg["line_start"],
@@ -199,14 +221,9 @@ class WhatsAppParser(BaseParser):
         for idx, line_raw in enumerate(raw_lines, start=1):
             line = line_raw.rstrip("\r\n")
 
-            # Try matching Android pattern
-            m = self.ANDROID_PATTERN.match(line)
-            if not m:
-                # Try matching iOS pattern
-                m = self.IOS_PATTERN.match(line)
+            m = self.ANDROID_PATTERN.match(line) or self.IOS_PATTERN.match(line)
 
             if m:
-                # Line is a new message header!
                 finalize_current()
 
                 date_str = m.group(1)
@@ -215,21 +232,10 @@ class WhatsAppParser(BaseParser):
                 raw_ts = f"{date_str}, {time_str}"
 
                 parsed_ts, is_ambiguous = self._parse_timestamp(date_str, time_str, is_day_first)
+                if parsed_ts is None:
+                    warnings.append(f"Line {idx}: Failed to parse timestamp '{raw_ts}'.")
 
-                # Check if rest has "Sender: Message"
-                # Beware of system messages like "Aarav created group..." where there is no colon
-                colon_idx = rest.find(":")
-                
-                # Check if it's a real sender colon or a system message
-                # System messages might have colons e.g. "Security code changed: ..." or none
-                is_sys_candidate = any(sm in rest for sm in self.SYSTEM_MARKERS)
-                
-                if colon_idx != -1 and not is_sys_candidate:
-                    sender = rest[:colon_idx].strip()
-                    content = rest[colon_idx + 1:].strip()
-                else:
-                    sender = None
-                    content = rest.strip()
+                is_sys, sender, content = self._is_system_without_sender(rest)
 
                 current_msg = {
                     "line_start": idx,
@@ -238,21 +244,19 @@ class WhatsAppParser(BaseParser):
                     "parsed_timestamp": parsed_ts,
                     "sender": sender,
                     "content": content,
+                    "is_system": is_sys,
                     "is_ambiguous": is_ambiguous
                 }
             else:
-                # Multiline continuation
                 if current_msg:
                     current_msg["content"] += "\n" + line
                     current_msg["line_end"] = idx
                 else:
-                    # Line before any header
                     skipped_records += 1
                     warnings.append(f"Line {idx} does not belong to a message header: '{line[:50]}'")
 
         finalize_current()
 
-        # Determine date range
         valid_ts = [m.parsed_timestamp for m in parsed_messages if m.parsed_timestamp]
         start_date = min(valid_ts) if valid_ts else None
         end_date = max(valid_ts) if valid_ts else None

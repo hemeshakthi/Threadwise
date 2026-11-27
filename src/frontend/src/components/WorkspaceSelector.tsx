@@ -111,7 +111,7 @@ export const WorkspaceSelector: React.FC<Props> = ({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. CampusCart Final Year"
+                  placeholder="e.g. Capstone Project Team"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"

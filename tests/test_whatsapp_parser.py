@@ -63,10 +63,12 @@ def test_parse_ios_bracket_format(tmp_path):
 
     assert len(result.messages) == 4
     assert result.participants == ["Alice", "Bob", "Charlie"]
+    assert result.messages[0].parsed_timestamp == "2026-10-15T14:30:00"
     assert result.messages[2].line_start == 3
     assert result.messages[2].line_end == 4
     assert "with second line" in result.messages[2].content
     assert result.messages[3].is_media
+    assert result.messages[3].parsed_timestamp == "2026-10-15T14:35:00"
 
 def test_parse_24_hour_format(tmp_path):
     chat_file = tmp_path / "chat_24h.txt"
@@ -87,7 +89,7 @@ def test_unparseable_lines_warning(tmp_path):
     chat_file = tmp_path / "chat_warn.txt"
     chat_file.write_text(
         "Garbage header before any timestamp\n"
-        "05/11/26, 10:00 AM - Alex: Real message\n",
+        "25/11/26, 10:00 AM - Alex: Real message\n",
         encoding="utf-8"
     )
 
@@ -98,3 +100,55 @@ def test_unparseable_lines_warning(tmp_path):
     assert result.skipped_records == 1
     assert len(result.warnings) == 1
     assert "Line 1 does not belong to a message header" in result.warnings[0]
+
+def test_ambiguous_date_warning(tmp_path):
+    chat_file = tmp_path / "ambig.txt"
+    chat_file.write_text(
+        "03/10/26, 9:00 AM - Sam: Could be Oct 3 or Mar 10\n"
+        "05/11/26, 10:00 AM - Taylor: Could be Nov 5 or May 11\n",
+        encoding="utf-8"
+    )
+    parser = WhatsAppParser()
+    result = parser.parse(chat_file)
+
+    assert len(result.messages) == 2
+    assert any("globally ambiguous" in w for w in result.warnings)
+    assert result.messages[0].metadata["is_ambiguous_date"] is True
+
+def test_user_message_containing_system_keywords_and_unicode(tmp_path):
+    chat_file = tmp_path / "unicode_chat.txt"
+    chat_file.write_text(
+        "25/11/25, 11:00 AM - José García 🚀: I left the schema doc and added you to GitHub.\n"
+        "25/11/25, 11:05 AM - अनन्या: ठीक है, main check karti hoon!\n"
+        "25/11/25, 11:06 AM - José García 🚀 created group \"Project 🚀: Phase 1\"\n",
+        encoding="utf-8"
+    )
+    parser = WhatsAppParser()
+    result = parser.parse(chat_file)
+
+    assert len(result.messages) == 3
+    assert result.messages[0].is_system is False
+    assert result.messages[0].sender == "José García 🚀"
+    assert "left the schema doc" in result.messages[0].content
+
+    assert result.messages[1].is_system is False
+    assert result.messages[1].sender == "अनन्या"
+    assert "ठीक है" in result.messages[1].content
+
+    assert result.messages[2].is_system is True
+    assert result.messages[2].sender is None
+
+def test_mm_dd_us_date_format(tmp_path):
+    chat_file = tmp_path / "us_chat.txt"
+    chat_file.write_text(
+        "10/24/2025, 9:15 PM - Jordan: US date format test\n"
+        "11/02/2025, 10:00 AM - Casey: Confirmed\n",
+        encoding="utf-8"
+    )
+    parser = WhatsAppParser()
+    result = parser.parse(chat_file)
+
+    assert len(result.messages) == 2
+    assert result.messages[0].parsed_timestamp == "2025-10-24T21:15:00"
+    assert result.messages[1].parsed_timestamp == "2025-11-02T10:00:00"
+    assert len(result.warnings) == 0

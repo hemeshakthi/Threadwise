@@ -2,11 +2,27 @@ import { Workspace, Source, IngestionReport, ChatMessage } from '../types';
 
 const API_BASE = '/api';
 
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    return body.message || body.detail || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export const api = {
+  // Health
+  async getHealth(): Promise<{ status: string; database: string }> {
+    const res = await fetch(`${API_BASE}/health`);
+    if (!res.ok) throw new Error('Health check failed');
+    return res.json();
+  },
+
   // Workspaces
   async listWorkspaces(): Promise<Workspace[]> {
     const res = await fetch(`${API_BASE}/workspaces`);
-    if (!res.ok) throw new Error('Failed to fetch workspaces');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch workspaces'));
     return res.json();
   },
 
@@ -16,19 +32,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, description }),
     });
-    if (!res.ok) throw new Error('Failed to create workspace');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to create workspace'));
     return res.json();
   },
 
   async deleteWorkspace(id: string): Promise<void> {
     const res = await fetch(`${API_BASE}/workspaces/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Failed to delete workspace');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete workspace'));
   },
 
   // Sources
   async listSources(workspaceId: string): Promise<Source[]> {
     const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources`);
-    if (!res.ok) throw new Error('Failed to fetch sources');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch sources'));
     return res.json();
   },
 
@@ -41,8 +57,7 @@ export const api = {
       body: formData,
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
-      throw new Error(err.detail || 'Upload failed');
+      throw new Error(await parseErrorMessage(res, 'Upload failed'));
     }
     return res.json();
   },
@@ -51,7 +66,7 @@ export const api = {
     const res = await fetch(`${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}`, {
       method: 'DELETE',
     });
-    if (!res.ok) throw new Error('Failed to delete source');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete source'));
   },
 
   async getSourceMessages(
@@ -63,7 +78,7 @@ export const api = {
     const res = await fetch(
       `${API_BASE}/workspaces/${workspaceId}/sources/${sourceId}/messages?limit=${limit}&offset=${offset}`
     );
-    if (!res.ok) throw new Error('Failed to fetch messages');
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch messages'));
     return res.json();
   },
 };

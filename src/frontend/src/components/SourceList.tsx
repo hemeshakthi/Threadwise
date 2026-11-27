@@ -25,16 +25,18 @@ export const SourceList: React.FC<Props> = ({ workspaceId, sources, onDeleteSour
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [totalMessages, setTotalMessages] = useState(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
 
   const handleInspect = async (src: Source) => {
     setInspectingSource(src);
     setLoadingMessages(true);
+    setInspectError(null);
     try {
       const data = await api.getSourceMessages(workspaceId, src.id, 150, 0);
       setMessages(data.messages);
       setTotalMessages(data.total);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setInspectError(err.message || 'Failed to load messages');
     } finally {
       setLoadingMessages(false);
     }
@@ -164,6 +166,10 @@ export const SourceList: React.FC<Props> = ({ workspaceId, sources, onDeleteSour
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {loadingMessages ? (
                 <div className="text-center py-12 text-slate-400 text-xs">Loading messages...</div>
+              ) : inspectError ? (
+                <div className="p-4 bg-red-950/40 border border-red-800/60 rounded-lg text-xs text-red-300 text-center">
+                  {inspectError}
+                </div>
               ) : (
                 messages.map((m) => (
                   <div
