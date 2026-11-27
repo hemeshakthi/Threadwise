@@ -6,6 +6,15 @@
 
 Threadwise transforms unstructured team conversations, WhatsApp project exports, and uploaded technical documents into a persistent, time-aware, evidence-backed project intelligence system. Instead of acting as a stateless chatbot that surfaces isolated lines out of context, Threadwise reconstructs how tasks, ownership, deadlines, dependencies, technical architecture, and decisions evolved over time — answering natural-language queries in English and Hinglish with line- and page-level citations and strict abstention when evidence is missing.
 
+## Assignment Deliverables & Checklist
+
+- **Public GitHub Repository:** Hosted at [`https://github.com/hemeshakthi/Threadwise`](https://github.com/hemeshakthi/Threadwise) with incremental commit history across all development phases (`git log --oneline`).
+- **Task Decomposition:** [docs/DECOMPOSITION.md](docs/DECOMPOSITION.md) completed and committed before any application code (`88da121` prior to `e98bc51`).
+- **Working Implementation:** Run against any WhatsApp export from any directory via `python run.py --chat path/to/chat.txt` (e.g. `python run.py --chat data/team_chat.txt`) or launch the full web UI via `python run.py --serve`.
+- **Testing & Documentation:** Manually worked-out test questions, ground-truth answers, actual system outputs, and `80 passed` / `30/30` evaluation results documented in [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) and [docs/evaluation/PHASE17_30QA_EVALUATION.md](docs/evaluation/PHASE17_30QA_EVALUATION.md).
+- **Final Notes:** [docs/FINAL_NOTES.md](docs/FINAL_NOTES.md) is complete with setup commands, architecture explanation, honest limitations, and test scores; demonstration video link is marked pending manual recording (`Not yet recorded` — add link after recording).
+- **Final Submission:** Submit [`https://github.com/hemeshakthi/Threadwise`](https://github.com/hemeshakthi/Threadwise) through the assignment Google Form before the deadline.
+
 ---
 
 ## Table of Contents
